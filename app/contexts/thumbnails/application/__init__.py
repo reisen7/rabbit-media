@@ -1,0 +1,1 @@
+"""Thumbnails application use cases."""

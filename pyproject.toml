@@ -1,0 +1,23 @@
+[project]
+name = "rabbit-media"
+version = "0.1.0"
+description = "A media processing service built with FastAPI and OpenAI Whisper."
+readme = "README.md"
+requires-python = ">=3.9,<3.10"
+dependencies = [
+    "fastapi>=0.128,<1",
+    "httpx>=0.28,<1",
+    "openai-whisper>=20250625",
+    "pytest>=8,<9",
+    "pytest-asyncio>=1.2,<2",
+    "torch==2.7.1+cu128",
+    "translate>=3.8.0",
+    "uvicorn[standard]>=0.39,<1",
+]
+
+[tool.uv]
+find-links = ["https://mirrors.aliyun.com/pytorch-wheels/cu128"]
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true

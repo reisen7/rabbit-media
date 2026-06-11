@@ -1,0 +1,1 @@
+"""Administrator bounded context."""

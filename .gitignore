@@ -1,0 +1,61 @@
+# Python bytecode and test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Python build outputs
+build/
+dist/
+wheels/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local application config
+config.json
+!config.json.example
+
+# Runtime caches and generated artifacts
+.cache/
+.access-diagnostic.log
+server.out.log
+server.err.log
+.video-index.json
+.video-codec-cache.json
+.thumb-cache/
+.transcode-cache/
+.subtitle-cache/
+.ai-tag-cache/
+.understanding-cache/
+
+# Local media library content
+assets/
+
+# Local model files
+models/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+
+# Local editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Node artifacts kept out from the legacy frontend setup
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

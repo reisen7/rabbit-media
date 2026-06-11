@@ -1,0 +1,1 @@
+"""Transcoding infrastructure adapters."""

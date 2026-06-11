@@ -1,0 +1,1 @@
+"""Thumbnails presentation adapters."""

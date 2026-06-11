@@ -1,0 +1,1 @@
+"""Transcoding bounded context."""

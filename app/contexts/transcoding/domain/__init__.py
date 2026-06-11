@@ -1,0 +1,1 @@
+"""Transcoding domain types."""

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN" data-bs-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>后台管理 - 本地媒体库</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div id="admin-app" class="app-shell" v-cloak>
+      <main v-if="!authenticated" class="admin-login-shell">
+        <section class="admin-login-panel">
+          <div class="d-flex align-items-center gap-2 mb-4">
+            <span class="brand-mark"><i class="bi bi-shield-lock-fill"></i></span>
+            <div>
+              <h1 class="h4 mb-0">后台管理</h1>
+              <div class="small text-body-secondary">本地媒体库</div>
+            </div>
+          </div>
+          <form class="d-grid gap-3" @submit.prevent="login">
+            <div>
+              <label class="form-label" for="admin-username">账号</label>
+              <input id="admin-username" v-model.trim="loginForm.username" class="form-control" autocomplete="username" />
+            </div>
+            <div>
+              <label class="form-label" for="admin-password">密码</label>
+              <input id="admin-password" v-model="loginForm.password" class="form-control" type="password" autocomplete="current-password" />
+            </div>
+            <div v-if="loginError" class="alert alert-danger py-2 mb-0">{{ loginError }}</div>
+            <button class="btn btn-info" type="submit" :disabled="loginLoading">
+              <i class="bi" :class="loginLoading ? 'bi-hourglass-split' : 'bi-box-arrow-in-right'"></i>
+              <span class="ms-1">{{ loginLoading ? "登录中" : "登录" }}</span>
+            </button>
+          </form>
+        </section>
+      </main>
+
+      <template v-else>
+        <admin-shell
+          :menu-items="menuItems"
+          :active-menu="activeMenu"
+          :title="activeMenuTitle"
+          eyebrow="Rabbit Media"
+          @select-menu="switchMenu"
+        >
+          <template v-slot:header-actions>
+                <button class="btn btn-outline-info btn-sm" type="button" :disabled="videosLoading" @click="refresh">
+                  <i class="bi bi-arrow-clockwise"></i>
+                  <span class="d-none d-sm-inline ms-1">刷新</span>
+                </button>
+                <button class="btn btn-info btn-sm" type="button" :disabled="reindexing" @click="reindex">
+                  <i class="bi" :class="reindexing ? 'bi-hourglass-split' : 'bi-database-up'"></i>
+                  <span class="d-none d-sm-inline ms-1">{{ reindexing ? "索引中" : "重建索引" }}</span>
+                </button>
+                <admin-user-menu
+                  :open="userMenuOpen"
+                  :user-label="userLabel"
+                  :current-password="passwordForm.currentPassword"
+                  :new-password="passwordForm.newPassword"
+                  :loading="passwordLoading"
+                  :message="passwordMessage"
+                  :ok="passwordOk"
+                  @toggle="toggleUserMenu"
+                  @update-current-password="passwordForm.currentPassword = $event"
+                  @update-new-password="passwordForm.newPassword = $event"
+                  @change-password="changePassword"
+                  @logout="logout"
+                ></admin-user-menu>
+          </template>
+
+              <section class="admin-stat-grid mb-3">
+                <div class="admin-stat">
+                  <span>视频</span>
+                  <strong>{{ pagination.total || 0 }}</strong>
+                </div>
+                <div class="admin-stat">
+                  <span>索引</span>
+                  <strong>{{ indexText }}</strong>
+                </div>
+                <div class="admin-stat">
+                  <span>字幕批处理</span>
+                  <strong>{{ cacheStatus("subtitles") }}</strong>
+                </div>
+                <div class="admin-stat">
+                  <span>AI 标签</span>
+                  <strong>{{ cacheStatus("aiTags") }}</strong>
+                </div>
+              </section>
+
+              <div v-if="pageError" class="alert alert-danger">{{ pageError }}</div>
+
+              <section v-show="activeMenu === 'videos'" class="admin-list-panel">
+                <div class="admin-panel-header">
+                  <div>
+                    <h2 class="h5 mb-1">视频管理</h2>
+                    <div class="small text-body-secondary">{{ resultText }}</div>
+                  </div>
+                  <form class="admin-search input-group input-group-sm" @submit.prevent="applySearch">
+                    <span class="input-group-text"><i class="bi bi-search"></i></span>
+                    <input v-model.trim="searchDraft" class="form-control" type="search" placeholder="文件名或路径" aria-label="搜索视频" />
+                    <button class="btn btn-outline-secondary" type="button" :disabled="!searchDraft && !search" @click="clearSearch" title="清空搜索">
+                      <i class="bi bi-x-lg"></i>
+                    </button>
+                    <button class="btn btn-outline-info" type="submit">搜索</button>
+                  </form>
+                </div>
+
+                <div v-if="videosLoading" class="p-4 text-center text-body-secondary">
+                  <div class="spinner-border spinner-border-sm me-2" role="status"></div>
+                  加载中
+                </div>
+                <div v-else-if="videos.length === 0" class="empty-panel">
+                  <i class="bi bi-collection-play"></i>
+                  <span>暂无视频</span>
+                </div>
+                <div v-else class="table-responsive admin-table-wrap">
+                  <table class="table table-hover align-middle admin-video-table mb-0">
+                    <thead>
+                      <tr>
+                        <th>文件</th>
+                        <th class="d-none d-xl-table-cell">格式</th>
+                        <th class="d-none d-lg-table-cell">大小</th>
+                        <th class="d-none d-xxl-table-cell">时长</th>
+                        <th class="text-end">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="video in videos" :key="video.relativePath" :class="{ 'table-active': selected && selected.relativePath === video.relativePath }">
+                        <td class="admin-file-cell">
+                          <button class="btn btn-link text-start p-0 admin-file-button" type="button" @click="openStatusModal(video)" :title="video.relativePath">
+                            <span class="fw-semibold">{{ video.name }}</span>
+                            <span class="small text-body-secondary">{{ video.relativePath }}</span>
+                          </button>
+                        </td>
+                        <td class="d-none d-xl-table-cell">{{ video.extension }}</td>
+                        <td class="d-none d-lg-table-cell">{{ formatSize(video.size) }}</td>
+                        <td class="d-none d-xxl-table-cell">{{ formatDuration(video.duration) }}</td>
+                        <td>
+                          <div class="d-flex justify-content-end gap-2">
+                            <button class="btn btn-outline-secondary btn-sm icon-btn" type="button" @click="openStatusModal(video)" title="查看状态">
+                              <i class="bi bi-clipboard2-pulse"></i>
+                            </button>
+                            <button class="btn btn-outline-info btn-sm icon-btn" type="button" @click="openWatch(video)" title="播放">
+                              <i class="bi bi-play-fill"></i>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="admin-pagination">
+                  <button class="btn btn-outline-secondary btn-sm icon-btn" type="button" :disabled="pagination.page <= 1 || videosLoading" @click="loadVideos(pagination.page - 1)" title="上一页">
+                    <i class="bi bi-chevron-left"></i>
+                  </button>
+                  <span class="small text-body-secondary text-nowrap">{{ pagination.page }} / {{ pagination.totalPages || 1 }}</span>
+                  <button class="btn btn-outline-secondary btn-sm icon-btn" type="button" :disabled="pagination.page >= pagination.totalPages || videosLoading" @click="loadVideos(pagination.page + 1)" title="下一页">
+                    <i class="bi bi-chevron-right"></i>
+                  </button>
+                </div>
+              </section>
+
+              <section v-show="activeMenu === 'jobs'" class="admin-list-panel">
+                <div class="admin-panel-header">
+                  <div>
+                    <h2 class="h5 mb-1">任务状态</h2>
+                    <div class="small text-body-secondary">索引和批量缓存任务</div>
+                  </div>
+                </div>
+                <div class="admin-job-grid">
+                  <div class="admin-state-row">
+                    <span class="admin-state-label"><i class="bi bi-database"></i> 索引</span>
+                    <span class="badge" :class="index && index.building ? 'text-bg-info' : 'text-bg-success'">{{ indexText }}</span>
+                  </div>
+                  <div class="admin-state-row">
+                    <span class="admin-state-label"><i class="bi bi-badge-cc"></i> 字幕批处理</span>
+                    <span class="badge text-bg-secondary">{{ cacheStatus("subtitles") }}</span>
+                  </div>
+                  <div class="admin-state-row">
+                    <span class="admin-state-label"><i class="bi bi-stars"></i> AI 标签批处理</span>
+                    <span class="badge text-bg-secondary">{{ cacheStatus("aiTags") }}</span>
+                  </div>
+                </div>
+              </section>
+        </admin-shell>
+
+        <div v-if="statusModalOpen" class="admin-modal-backdrop" @click.self="closeStatusModal">
+          <section class="admin-status-modal" role="dialog" aria-modal="true" aria-label="视频状态">
+            <div class="admin-modal-header">
+              <div class="min-w-0">
+                <h2 class="h5 mb-1">视频状态</h2>
+                <div class="small text-body-secondary text-truncate">{{ selected ? selected.relativePath : "" }}</div>
+              </div>
+              <button class="btn btn-outline-secondary btn-sm icon-btn" type="button" @click="closeStatusModal" title="关闭">
+                <i class="bi bi-x-lg"></i>
+              </button>
+            </div>
+
+            <div v-if="selected" class="admin-modal-body">
+              <div class="admin-status-stack">
+                <div class="admin-state-row">
+                  <span class="admin-state-label"><i class="bi bi-cpu"></i> 转码</span>
+                  <span class="badge" :class="badgeClass(status.transcode && status.transcode.status)">{{ statusText(status.transcode && status.transcode.status) }}</span>
+                </div>
+                <div class="admin-state-row">
+                  <span class="admin-state-label"><i class="bi bi-badge-cc"></i> 字幕</span>
+                  <span class="badge" :class="badgeClass(status.subtitles && status.subtitles.status)">{{ statusText(status.subtitles && status.subtitles.status) }}</span>
+                </div>
+                <div class="admin-state-row">
+                  <span class="admin-state-label"><i class="bi bi-stars"></i> AI 标签</span>
+                  <span class="badge" :class="badgeClass(status.aiTags && status.aiTags.status)">{{ statusText(status.aiTags && status.aiTags.status) }}</span>
+                </div>
+              </div>
+
+              <div class="admin-modal-actions">
+                <button class="btn btn-outline-info" type="button" :disabled="actionBusy" @click="prepareTranscode">
+                  <i class="bi bi-cpu"></i>
+                  <span class="ms-1">准备转码缓存</span>
+                </button>
+                <div class="input-group">
+                  <span class="input-group-text"><i class="bi bi-translate"></i></span>
+                  <select v-model="subtitleLang" class="form-select" aria-label="字幕语言">
+                    <option value="auto">auto</option>
+                    <option value="zh">zh</option>
+                    <option value="en">en</option>
+                    <option value="ja">ja</option>
+                    <option value="ko">ko</option>
+                  </select>
+                  <button class="btn btn-outline-info" type="button" :disabled="actionBusy" @click="prepareSubtitles">字幕</button>
+                </div>
+                <button class="btn btn-outline-info" type="button" :disabled="actionBusy" @click="prepareAiTags">
+                  <i class="bi bi-stars"></i>
+                  <span class="ms-1">准备 AI 标签</span>
+                </button>
+                <button class="btn btn-info" type="button" @click="openWatch(selected)">
+                  <i class="bi bi-play-circle"></i>
+                  <span class="ms-1">打开播放页</span>
+                </button>
+              </div>
+
+              <div v-if="statusLoading" class="alert alert-secondary py-2 mt-3 mb-0">
+                <div class="spinner-border spinner-border-sm me-2" role="status"></div>
+                状态加载中
+              </div>
+              <div v-if="statusMessage" class="alert alert-info py-2 mt-3 mb-0">{{ statusMessage }}</div>
+            </div>
+          </section>
+        </div>
+      </template>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
+    <script src="/common.js"></script>
+    <script src="/admin/layout.js"></script>
+    <script src="/admin/admin.js"></script>
+  </body>
+</html>

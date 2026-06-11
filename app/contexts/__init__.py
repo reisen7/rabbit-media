@@ -1,0 +1,1 @@
+"""Domain-horizontal bounded contexts."""

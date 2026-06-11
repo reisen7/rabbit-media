@@ -1,0 +1,72 @@
+{
+    "server": {
+        "port": 3000,
+        "maxActiveLiveTranscodes": 4,
+        "maxConcurrentProbes": 2,
+        "maxConcurrentThumbnails": 2
+    },
+    "cache": {
+        "dir": ".cache"
+    },
+    "assets": {
+        "dir": "."
+    },
+    "admin": {
+        "database": ".cache/admin.sqlite3",
+        "sessionHours": 24
+    },
+    "tags": {
+        "keywords": [
+            {
+                "tag": "合集",
+                "keywords": ["合集", "collection", "pack"]
+            }
+        ]
+    },
+    "ollama": {
+        "url": "http://127.0.0.1:11434"
+    },
+    "aiTags": {
+        "model": "qwen2.5vl:3b",
+        "tagProfile": "adult",
+        "frameIntervalSeconds": 45,
+        "maxFrames": 60,
+        "batchSize": 2,
+        "imageMaxWidth": 384,
+        "requestTimeoutMs": 120000,
+        "sampleStartRatio": 0.03,
+        "sampleEndRatio": 0.97
+    },
+    "subtitles": {
+        "generator": "whisper",
+        "language": "auto",
+        "targetLanguage": "zh",
+        "languages": ["auto", "ko", "ja", "en", "zh", "zh-Hans", "zh-Hant"],
+        "languageHints": {
+            "ko": ["韩国", "韩语", "韩文", "korean", "korea", "kr"],
+            "ja": ["日本", "日语", "日文", "japanese", "japan", "jav", "fc2"],
+            "zh": ["中文", "国语", "普通话", "mandarin", "chinese"],
+            "en": ["英语", "英文", "english", "western"]
+        },
+        "background": {
+            "enabled": false,
+            "intervalMs": 300000,
+            "batchSize": 1,
+            "scanLimit": 80
+        },
+        "ollama": {
+            "model": "openbmb/minicpm-v4.5",
+            "frameIntervalSeconds": 30,
+            "maxFrames": 60,
+            "batchSize": 4
+        }
+    },
+    "whisper": {
+        "bin": "F:/tools/whisper-cublas/Release/whisper-cli.exe",
+        "model": "models/ggml-large-v3.bin",
+        "threads": 4,
+        "gpu": true,
+        "device": 0,
+        "flashAttention": true
+    }
+}
