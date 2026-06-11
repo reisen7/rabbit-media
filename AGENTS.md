@@ -8,33 +8,32 @@ Any subsequent development must follow the Architecture Constraints section in t
 ## Build, Run & Test Commands
 
 ### Environment
-Use the conda `py39` environment for all Python commands:
+Use uv for all Python commands:
 
 ```powershell
-& D:\usr\anaconda3\shell\condabin\conda-hook.ps1
-conda activate py39
+uv run python --version
 ```
 
 ### Dependencies
 ```powershell
-python -m pip install -r requirements.txt
+uv sync
 ```
 
 External requirements:
 - ffmpeg and ffprobe must be installed and available in PATH.
-- Subtitle generation uses `openai-whisper`, `torch`, and `translate` from `requirements.txt`.
+- Subtitle generation uses `openai-whisper`, `torch`, and `translate` from `pyproject.toml`.
 
 ### Running The Application
 ```powershell
-python run.py
-$env:PORT = "8080"; python run.py
+uv run python run.py
+$env:PORT = "8080"; uv run python run.py
 ```
 
 The default port is read from `config.json` and falls back to 3000. Cache root is read from `cache.dir` in `config.json` and falls back to `.cache`. Video assets root is read from `assets.dir` or `assets.path` and falls back to the project root (`.`). Admin sqlite is read from `admin.database` and falls back to `.cache/admin.sqlite3`; first startup seeds `admin/admin` only when no admin user exists.
 
 ### Testing
 ```powershell
-python -m pytest -q
+uv run python -m pytest -q
 ```
 
 Manual smoke checks:
@@ -70,7 +69,8 @@ project-root\
 │   └── style.css          # Bootstrap supplements
 ├── THIRD_PARTY_NOTICES.md # bundled third-party source notices
 ├── run.py                 # Python entrypoint
-├── requirements.txt
+├── pyproject.toml
+├── uv.lock
 └── config.json
 ```
 
@@ -242,12 +242,10 @@ Backend behavior changes should add or update tests for:
 - configured `cache.dir`
 - cache and process status payloads when changed
 
-Use the conda `py39` environment:
+Use uv:
 
 ```powershell
-& D:\usr\anaconda3\shell\condabin\conda-hook.ps1
-conda activate py39
-python -m pytest -q
+uv run python -m pytest -q
 ```
 
 ### Code Review Checklist

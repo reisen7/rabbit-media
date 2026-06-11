@@ -10,9 +10,7 @@ from typing import Any, Dict, List, Set, Tuple
 from app.contexts.video_catalog.application.tagging import build_video_tags
 from app.support.media_types import finite_number_or_none, normalize_probe_info
 from app.support.utils import (
-    get_nested,
     now_iso,
-    parse_int,
     read_json_file,
     run_subprocess,
     sha1_text,
@@ -46,10 +44,14 @@ class AiTaggingMixin:
                 "status": "ready",
                 "active": False,
                 "tags": tags if isinstance(tags, list) else [],
-                "source": raw.get("source", "cache") if isinstance(raw, dict) else "cache",
+                "source": (
+                    raw.get("source", "cache") if isinstance(raw, dict) else "cache"
+                ),
                 "details": raw.get("details", "") if isinstance(raw, dict) else "",
                 "summary": raw.get("summary", "") if isinstance(raw, dict) else "",
-                "generatedAt": raw.get("generatedAt") if isinstance(raw, dict) else None,
+                "generatedAt": (
+                    raw.get("generatedAt") if isinstance(raw, dict) else None
+                ),
                 "model": raw.get("model") if isinstance(raw, dict) else None,
                 "frameCount": raw.get("frameCount", 0) if isinstance(raw, dict) else 0,
             }
@@ -83,7 +85,9 @@ class AiTaggingMixin:
         }
 
     # Start AI tag generation when cache is missing or refresh is forced.
-    async def prepare_ai_tags(self, source: Dict[str, Any], force: bool = False) -> Dict[str, Any]:
+    async def prepare_ai_tags(
+        self, source: Dict[str, Any], force: bool = False
+    ) -> Dict[str, Any]:
         self.ai_tag_cache_dir.mkdir(parents=True, exist_ok=True)
         paths = self.ai_tag_cache_paths(source["indexedVideo"])
         key = paths["key"].name
@@ -109,7 +113,9 @@ class AiTaggingMixin:
         return self.ai_tag_state(source)
 
     # Execute one AI tag job and record user-facing errors.
-    async def _run_ai_tag_job(self, source: Dict[str, Any], paths: Dict[str, Path], job: Dict[str, Any]) -> None:
+    async def _run_ai_tag_job(
+        self, source: Dict[str, Any], paths: Dict[str, Path], job: Dict[str, Any]
+    ) -> None:
         key = paths["key"].name
         try:
             await asyncio.to_thread(self._run_ai_tag_job_sync, source, paths, job)
@@ -119,18 +125,24 @@ class AiTaggingMixin:
             self.ai_tag_jobs.pop(key, None)
 
     # Generate AI tags through Ollama when configured, falling back to indexed metadata tags.
-    def _run_ai_tag_job_sync(self, source: Dict[str, Any], paths: Dict[str, Path], job: Dict[str, Any]) -> None:
+    def _run_ai_tag_job_sync(
+        self, source: Dict[str, Any], paths: Dict[str, Path], job: Dict[str, Any]
+    ) -> None:
         item = source["indexedVideo"]
         paths["details"].parent.mkdir(parents=True, exist_ok=True)
-        media_info = normalize_probe_info(self.codec_cache.get(f"{item['relativePath']}:{item['modifiedAt']}"))
+        media_info = normalize_probe_info(
+            self.codec_cache.get(f"{item['relativePath']}:{item['modifiedAt']}")
+        )
         if not media_info["probed"] or not media_info["detailsProbed"]:
             media_info = self._probe_media_info_sync(source["absolutePath"])
-            self.codec_cache[f"{item['relativePath']}:{item['modifiedAt']}"] = media_info
+            self.codec_cache[f"{item['relativePath']}:{item['modifiedAt']}"] = (
+                media_info
+            )
             self._save_codec_cache()
 
         metadata_tags = build_video_tags(item, media_info, self.tag_keywords)
-        model = str(get_nested(self.config, ["aiTags", "model"], "") or "").strip()
-        ollama_url = str(get_nested(self.config, ["ollama", "url"], "") or "").strip()
+        model = self.app_config.ai_tags.model
+        ollama_url = self.app_config.ollama.url
         tags = list(metadata_tags)
         details = ""
         summary = ""
@@ -140,12 +152,18 @@ class AiTaggingMixin:
         if model and ollama_url:
             try:
                 job["details"] = "extracting video frames"
-                frames = self._extract_ai_tag_frames(source["absolutePath"], paths["frames"], media_info)
+                frames = self._extract_ai_tag_frames(
+                    source["absolutePath"], paths["frames"], media_info
+                )
                 frame_count = len(frames)
                 if frames:
                     job["details"] = "requesting Ollama vision model"
-                    generated_tags, summary = self._generate_ollama_ai_tags(item, frames, model, ollama_url)
-                    tags = self._merge_tag_lists(generated_tags, metadata_tags, limit=32)
+                    generated_tags, summary = self._generate_ollama_ai_tags(
+                        item, frames, model, ollama_url
+                    )
+                    tags = self._merge_tag_lists(
+                        generated_tags, metadata_tags, limit=32
+                    )
                     source_name = "ollama"
                 else:
                     details = "No frames were extracted; metadata tags were used."
@@ -175,18 +193,20 @@ class AiTaggingMixin:
         job["details"] = "AI tag cache ready"
 
     # Extract representative frames for an Ollama vision tag request.
-    def _extract_ai_tag_frames(self, input_path: Path, frame_dir: Path, media_info: Dict[str, Any]) -> List[Path]:
+    def _extract_ai_tag_frames(
+        self, input_path: Path, frame_dir: Path, media_info: Dict[str, Any]
+    ) -> List[Path]:
         frame_dir.mkdir(parents=True, exist_ok=True)
         for item in frame_dir.iterdir():
             if item.is_file():
                 item.unlink()
 
-        interval = max(1, parse_int(get_nested(self.config, ["aiTags", "frameIntervalSeconds"], 45), 45))
-        max_frames = max(1, parse_int(get_nested(self.config, ["aiTags", "maxFrames"], 8), 8))
-        image_max_width = max(64, parse_int(get_nested(self.config, ["aiTags", "imageMaxWidth"], 384), 384))
+        interval = self.app_config.ai_tags.frame_interval_seconds
+        max_frames = self.app_config.ai_tags.max_frames
+        image_max_width = self.app_config.ai_tags.image_max_width
         duration = finite_number_or_none(media_info.get("duration")) or 0
-        start_ratio = self._clamp_float(get_nested(self.config, ["aiTags", "sampleStartRatio"], 0.03), 0.0, 0.9, 0.03)
-        end_ratio = self._clamp_float(get_nested(self.config, ["aiTags", "sampleEndRatio"], 0.97), start_ratio, 1.0, 0.97)
+        start_ratio = self.app_config.ai_tags.sample_start_ratio
+        end_ratio = self.app_config.ai_tags.sample_end_ratio
         output_pattern = frame_dir / "frame-%04d.jpg"
 
         args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
@@ -211,8 +231,14 @@ class AiTaggingMixin:
 
         result = run_subprocess(args, timeout=max(30, max_frames * 5))
         if result.returncode != 0:
-            raise RuntimeError(result.stderr.strip() or "ffmpeg frame extraction failed")
-        return sorted(path for path in frame_dir.glob("frame-*.jpg") if path.is_file() and path.stat().st_size > 0)
+            raise RuntimeError(
+                result.stderr.strip() or "ffmpeg frame extraction failed"
+            )
+        return sorted(
+            path
+            for path in frame_dir.glob("frame-*.jpg")
+            if path.is_file() and path.stat().st_size > 0
+        )
 
     # Request Chinese library tags from an Ollama vision model.
     def _generate_ollama_ai_tags(
@@ -222,22 +248,26 @@ class AiTaggingMixin:
         model: str,
         ollama_url: str,
     ) -> Tuple[List[str], str]:
-        batch_size = max(1, parse_int(get_nested(self.config, ["aiTags", "batchSize"], 2), 2))
-        timeout_ms = max(1000, parse_int(get_nested(self.config, ["aiTags", "requestTimeoutMs"], 120000), 120000))
+        batch_size = self.app_config.ai_tags.batch_size
+        timeout_ms = self.app_config.ai_tags.request_timeout_ms
         timeout_seconds = timeout_ms / 1000
         tags: List[str] = []
         summaries: List[str] = []
 
         for start in range(0, len(frames), batch_size):
             batch = frames[start : start + batch_size]
-            images = [base64.b64encode(path.read_bytes()).decode("ascii") for path in batch]
+            images = [
+                base64.b64encode(path.read_bytes()).decode("ascii") for path in batch
+            ]
             prompt = (
                 "请根据这些视频截图和文件名生成适合本地视频库搜索的中文标签。"
-                "只返回 JSON，格式为 {\"tags\":[\"标签1\",\"标签2\"],\"summary\":\"一句话概括\"}。"
+                '只返回 JSON，格式为 {"tags":["标签1","标签2"],"summary":"一句话概括"}。'
                 "标签控制在 4 到 12 个，优先描述题材、场景、语言、画幅、画质和可检索特征，避免猜测人物身份。"
                 f"\n文件名：{item['relativePath']}"
             )
-            response_text = self._call_ollama_generate(ollama_url, model, prompt, images, timeout_seconds)
+            response_text = self._call_ollama_generate(
+                ollama_url, model, prompt, images, timeout_seconds
+            )
             parsed_tags, summary = self._parse_ai_tag_response(response_text)
             tags = self._merge_tag_lists(tags, parsed_tags, limit=32)
             if summary:
@@ -303,7 +333,11 @@ class AiTaggingMixin:
         seen: Set[str] = set()
         candidates = raw_tags if isinstance(raw_tags, list) else []
         for item in candidates:
-            tag = re.sub(r"^[\s\-*#\d.]+", "", str(item or "")).strip().strip("\"'`[]【】")
+            tag = (
+                re.sub(r"^[\s\-*#\d.]+", "", str(item or ""))
+                .strip()
+                .strip("\"'`[]【】")
+            )
             if 1 < len(tag) <= 24 and tag not in seen:
                 seen.add(tag)
                 tags.append(tag)
@@ -326,7 +360,9 @@ class AiTaggingMixin:
         return tags
 
     # Coerce one config value to a bounded float.
-    def _clamp_float(self, value: Any, minimum: float, maximum: float, fallback: float) -> float:
+    def _clamp_float(
+        self, value: Any, minimum: float, maximum: float, fallback: float
+    ) -> float:
         try:
             number = float(value)
         except (TypeError, ValueError):

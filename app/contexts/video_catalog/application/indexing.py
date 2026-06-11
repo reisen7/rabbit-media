@@ -152,3 +152,89 @@ class VideoIndexingMixin:
             "stat": stat,
             "modifiedAtIso": utc_iso_from_timestamp(stat.st_mtime),
         }
+
+    # Remove exact indexed videos and persist the changed index.
+    async def remove_indexed_videos(
+        self, relative_paths: List[str], reason: str = "admin-delete"
+    ) -> Dict[str, Any]:
+        targets = {
+            normalize_relative_path(path)
+            for path in relative_paths
+            if isinstance(path, str) and normalize_relative_path(path)
+        }
+        if not targets:
+            return {"removed": [], "total": len(self.video_index)}
+
+        removed = [item for item in self.video_index if item["relativePath"] in targets]
+        if not removed:
+            return {"removed": [], "total": len(self.video_index)}
+
+        self.video_index = [
+            item for item in self.video_index if item["relativePath"] not in targets
+        ]
+        self._refresh_lookup()
+        await asyncio.to_thread(self._save_index)
+        self.index_status = {
+            **self.index_status,
+            "lastBuiltAt": now_iso(),
+            "lastReason": reason,
+            "lastError": None,
+        }
+        return {"removed": removed, "total": len(self.video_index)}
+
+    # Add restored files back into the index after validating current catalog rules.
+    async def restore_indexed_videos(
+        self, relative_paths: List[str], reason: str = "admin-restore"
+    ) -> Dict[str, Any]:
+        restored: List[Dict[str, Any]] = []
+        for relative_path in relative_paths:
+            item = self._index_item_from_relative_path(relative_path)
+            if not item:
+                continue
+            self.video_index_by_path[item["relativePath"]] = item
+            restored.append(item)
+
+        if not restored:
+            return {"restored": [], "total": len(self.video_index)}
+
+        existing_paths = {item["relativePath"] for item in restored}
+        self.video_index = [
+            item for item in self.video_index if item["relativePath"] not in existing_paths
+        ]
+        self.video_index.extend(restored)
+        self.video_index.sort(key=lambda item: item["relativePath"].lower())
+        self._refresh_lookup()
+        await asyncio.to_thread(self._save_index)
+        self.index_status = {
+            **self.index_status,
+            "lastBuiltAt": now_iso(),
+            "lastReason": reason,
+            "lastError": None,
+        }
+        return {"restored": restored, "total": len(self.video_index)}
+
+    def _index_item_from_relative_path(self, relative_path: str) -> Optional[Dict[str, Any]]:
+        normalized = normalize_relative_path(relative_path)
+        if not normalized or Path(normalized).is_absolute():
+            return None
+        if any(part == ".." for part in normalized.split("/")):
+            return None
+        absolute_path = resolve_safe_path(self.assets_root, normalized)
+        if not absolute_path or not absolute_path.is_file():
+            return None
+        if self._is_inside_cache_root(absolute_path):
+            return None
+        ext = absolute_path.suffix.lower()
+        if ext not in VIDEO_EXTENSIONS:
+            return None
+        try:
+            stat = absolute_path.stat()
+        except OSError:
+            return None
+        return {
+            "name": absolute_path.name,
+            "relativePath": normalized,
+            "size": stat.st_size,
+            "modifiedAt": utc_iso_from_timestamp(stat.st_mtime),
+            "extension": ext,
+        }

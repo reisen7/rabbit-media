@@ -1,45 +1,16 @@
 import asyncio
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from app.contexts.subtitles.infrastructure.auto_ai_subtitle_runner import run_auto_ai_subtitle_job
-from app.support.utils import get_nested, normalize_string_list, now_iso, parse_int, redact_local_paths, sha1_text
+from app.support.utils import now_iso, redact_local_paths, sha1_text
 
+if TYPE_CHECKING:
+    from app.config import AppConfig
 
-# Read allowed subtitle languages from config.
-def resolve_subtitle_languages(config: Dict[str, Any]) -> Set[str]:
-    raw = get_nested(config, ["subtitles", "languages"], None)
-    if raw is None:
-        return {"auto"}
-
-    languages = set(normalize_string_list(raw))
-    if not languages:
-        return {"auto"}
-    languages.add("auto")
-    return languages
-
-
-# Resolve the device used by Whisper from subtitle and whisper config.
-def resolve_subtitle_device(config: Dict[str, Any]) -> str:
-    explicit_device = get_nested(config, ["subtitles", "device"], None)
-    if explicit_device not in (None, ""):
-        return str(explicit_device)
-
-    whisper_gpu = get_nested(config, ["whisper", "gpu"], False)
-    if not bool(whisper_gpu):
-        return "cpu"
-
-    whisper_device = get_nested(config, ["whisper", "device"], 0)
-    if isinstance(whisper_device, int):
-        return f"cuda:{whisper_device}"
-
-    device_text = str(whisper_device or "0").strip()
-    if device_text.isdigit():
-        return f"cuda:{device_text}"
-    if device_text.lower().startswith("cuda"):
-        return device_text
-    return "cuda:0"
+from app.contexts.subtitles.infrastructure.auto_ai_subtitle_runner import (
+    run_auto_ai_subtitle_job,
+)
 
 
 # Parse an SRT timestamp into seconds.
@@ -63,7 +34,9 @@ def parse_srt_cues(text: str) -> List[Dict[str, Any]]:
             lines = lines[1:]
         if not lines or "-->" not in lines[0]:
             continue
-        start_raw, end_raw = [part.strip().split(" ")[0] for part in lines[0].split("-->", 1)]
+        start_raw, end_raw = [
+            part.strip().split(" ")[0] for part in lines[0].split("-->", 1)
+        ]
         start = parse_srt_timestamp(start_raw)
         end = parse_srt_timestamp(end_raw)
         if start is None or end is None or end <= start:
@@ -88,25 +61,25 @@ class SubtitleService:
     def __init__(
         self,
         root_dir: Path,
-        config: Dict[str, Any],
+        app_config: "AppConfig",
         cache_dir: Path,
         redaction_roots: Optional[List[Path]] = None,
     ) -> None:
         self.root_dir = root_dir
-        self.config = config
+        self.app_config = app_config
         self.cache_dir = cache_dir
         self.redaction_roots = redaction_roots or [root_dir]
         self.jobs: Dict[str, Dict[str, Any]] = {}
         self.errors: Dict[str, str] = {}
         self.lock: Optional[asyncio.Lock] = None
         self.lock_loop: Optional[asyncio.AbstractEventLoop] = None
-        self.allowed_languages = resolve_subtitle_languages(config)
-        self.target_language = str(get_nested(config, ["subtitles", "targetLanguage"], "zh"))
-        self.default_language = str(get_nested(config, ["subtitles", "language"], "auto"))
-        self.translate_threads = max(1, parse_int(get_nested(config, ["subtitles", "translateThreads"], 6), 6))
-        self.device = resolve_subtitle_device(config)
-        self.hf_model_path = str(get_nested(config, ["subtitles", "hfModelPath"], ""))
-        self.language_hints = get_nested(config, ["subtitles", "languageHints"], {})
+        self.allowed_languages = app_config.subtitles.languages
+        self.target_language = app_config.subtitles.target_language
+        self.default_language = app_config.subtitles.language
+        self.translate_threads = app_config.subtitles.translate_threads
+        self.device = app_config.subtitles.device
+        self.language_hints = app_config.subtitles.language_hints
+        self.hf_model_path = ""  # Not exposed in AppConfig currently
 
     # Ensure subtitle cache and job directories exist.
     async def ensure_cache_dir(self) -> None:
@@ -132,17 +105,23 @@ class SubtitleService:
             return requested_language
 
         text = relative_path.lower()
-        if isinstance(self.language_hints, dict):
-            for language, hints in self.language_hints.items():
-                if language in {"ko", "ja", "zh", "en"} and isinstance(hints, list):
-                    for hint in hints:
-                        if str(hint).lower() in text:
-                            return language
+        # Check each language hint from the SubtitleLanguageHints object
+        for language, hints in [
+            ("ko", self.language_hints.ko),
+            ("ja", self.language_hints.ja),
+            ("zh", self.language_hints.zh),
+            ("en", self.language_hints.en),
+        ]:
+            for hint in hints:
+                if str(hint).lower() in text:
+                    return language
         return "en"
 
     # Build a stable subtitle cache key for one video and language.
     def cache_key(self, item: Dict[str, Any], language: str) -> str:
-        return sha1_text(f"{item['relativePath']}|{item['modifiedAt']}|{language}|auto-ai-subtitle-v1")
+        return sha1_text(
+            f"{item['relativePath']}|{item['modifiedAt']}|{language}|auto-ai-subtitle-v1"
+        )
 
     # Return all cache paths used by one subtitle job.
     def cache_paths(self, item: Dict[str, Any], language: str) -> Dict[str, Path]:
@@ -156,14 +135,18 @@ class SubtitleService:
         }
 
     # Return current subtitle cache or job state for a video.
-    async def get_state(self, source: Dict[str, Any], language: Optional[str]) -> Dict[str, Any]:
+    async def get_state(
+        self, source: Dict[str, Any], language: Optional[str]
+    ) -> Dict[str, Any]:
         await self.ensure_cache_dir()
         requested_language = self.normalize_language(language)
         paths = self.cache_paths(source["indexedVideo"], requested_language)
         key = paths["key"].name
         job = self.jobs.get(key)
 
-        translated = paths["translated"].exists() and paths["translated"].stat().st_size > 0
+        translated = (
+            paths["translated"].exists() and paths["translated"].stat().st_size > 0
+        )
         raw = paths["raw"].exists() and paths["raw"].stat().st_size > 0
         if translated or raw:
             srt_path = paths["translated"] if translated else paths["raw"]
@@ -176,7 +159,9 @@ class SubtitleService:
                 "translated": translated,
                 "subtitleLanguage": requested_language,
                 "targetLanguage": self.target_language if translated else None,
-                "cues": parse_srt_cues(srt_path.read_text(encoding="utf-8", errors="ignore")),
+                "cues": parse_srt_cues(
+                    srt_path.read_text(encoding="utf-8", errors="ignore")
+                ),
             }
 
         if job:
@@ -219,7 +204,9 @@ class SubtitleService:
         }
 
     # Start subtitle generation when cache is missing or refresh is forced.
-    async def prepare(self, source: Dict[str, Any], language: Optional[str], force: bool = False) -> Dict[str, Any]:
+    async def prepare(
+        self, source: Dict[str, Any], language: Optional[str], force: bool = False
+    ) -> Dict[str, Any]:
         await self.ensure_cache_dir()
         requested_language = self.normalize_language(language)
         paths = self.cache_paths(source["indexedVideo"], requested_language)
@@ -241,7 +228,9 @@ class SubtitleService:
                 "details": "",
                 "task": None,
             }
-            task = asyncio.create_task(self._run_job(source, requested_language, paths, job))
+            task = asyncio.create_task(
+                self._run_job(source, requested_language, paths, job)
+            )
             job["task"] = task
             self.jobs[key] = job
 
@@ -257,7 +246,9 @@ class SubtitleService:
     ) -> None:
         key = paths["key"].name
         try:
-            await asyncio.to_thread(self._run_tool_job, source, requested_language, paths, job)
+            await asyncio.to_thread(
+                self._run_tool_job, source, requested_language, paths, job
+            )
         except Exception as error:
             self.errors[key] = redact_local_paths(str(error), self.redaction_roots)
         finally:
@@ -272,7 +263,9 @@ class SubtitleService:
         job: Dict[str, Any],
     ) -> None:
         paths["job_dir"].mkdir(parents=True, exist_ok=True)
-        effective_language = self.infer_language(source["indexedVideo"]["relativePath"], requested_language)
+        effective_language = self.infer_language(
+            source["indexedVideo"]["relativePath"], requested_language
+        )
         audio_path = paths["job_dir"] / "audio.mp3"
         raw_path = paths["job_dir"] / "raw.srt"
         translated_path = paths["job_dir"] / "translated.srt"
@@ -297,4 +290,6 @@ class SubtitleService:
             raw_path.replace(paths["raw"])
 
         if not paths["raw"].exists() and not paths["translated"].exists():
-            raise RuntimeError("embedded auto_ai_subtitle did not create subtitle output")
+            raise RuntimeError(
+                "embedded auto_ai_subtitle did not create subtitle output"
+            )

@@ -236,6 +236,22 @@ wheels = [
 ]
 
 [[package]]
+name = "libtorrent"
+version = "2.0.13"
+source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
+wheels = [
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/b9/79/06c12d74475eb3c46310ae6984b997a9281a2094bd84e8205af16b93aeaf/libtorrent-2.0.13-cp39-cp39-macosx_14_0_arm64.whl", hash = "sha256:a6d10e39611aa2f87069488ce35a51d229379e8adac98a616260128ca8cb43a3", size = 5868505, upload-time = "2026-06-08T21:17:05.908Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/ea/a9/395589b8824406f77966fdd03e3ef84655c142d173f25e1ad2f0e0bed537/libtorrent-2.0.13-cp39-cp39-macosx_15_0_arm64.whl", hash = "sha256:398ded993b0acba3a1664fe0c92b7e830e16361f9ddb19a75dbcdb27cda3d6eb", size = 5849739, upload-time = "2026-06-08T21:17:07.591Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/17/12/90e8d17c98b4694b02250d32f8273fec364acee7fd7ae528b2478d258c6f/libtorrent-2.0.13-cp39-cp39-macosx_15_0_x86_64.whl", hash = "sha256:9028cc0fd563426c4f1c694c0fa6ac81794906075b00c745c796a0644a39d1ca", size = 5752081, upload-time = "2026-06-08T21:17:09.13Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/fa/44/ee7555fe6694b4161149aa6df1e50d709749a502253eaba41f5763de3231/libtorrent-2.0.13-cp39-cp39-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:5f7b51e067c432156dec3dd3aa104da3c14cac23bd8eb8b741fe2055f1398338", size = 6515716, upload-time = "2026-06-08T21:17:10.758Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/f0/37/4c3a99346c91ea6ea3a24216cbee8a91514fbb83754ddd79f4d98fa9e0fd/libtorrent-2.0.13-cp39-cp39-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:89f04832fc8f47b9db652235ccd4247ba856b5cea4edae8e0db6d4bc2f7db111", size = 6254125, upload-time = "2026-06-08T21:17:12.363Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/50/d9/e528e9fb9ed835c57080510220d1a3a103d14e5bba20844a6c394b81bfe2/libtorrent-2.0.13-cp39-cp39-musllinux_1_2_aarch64.whl", hash = "sha256:53e2ac0b5f0211ea247728afb21ddded0bfa0e42b954dc88d554bb5e723810a8", size = 12164957, upload-time = "2026-06-08T21:17:14.094Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/2b/d4/f163fe8b3b3e13b75a019d94f7d54e3e2e45bb18ea8e66a75570437208b1/libtorrent-2.0.13-cp39-cp39-musllinux_1_2_x86_64.whl", hash = "sha256:b6eba54c1bc19613c3dcdfe1642d6e26ef03238d941a12fedbc33be98a2acda9", size = 12203251, upload-time = "2026-06-08T21:17:16.294Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/ca/d1/0a366e5f7eb41968be41a6a9f043a2d6ec87114a3d57c0ed69a286cd9d49/libtorrent-2.0.13-cp39-cp39-win32.whl", hash = "sha256:404a1ef41e1cba895f9bf0d92fca801d2882264c01d04dc9465ee9c8707f5431", size = 3382385, upload-time = "2026-06-08T21:17:18.381Z" },
+    { url = "https://pypi.tuna.tsinghua.edu.cn/packages/49/06/129c3bd8486932bb0b8bee9e412e79eb1e5745fd9f181d07631019fac9c8/libtorrent-2.0.13-cp39-cp39-win_amd64.whl", hash = "sha256:af02cd7d18a40001c03db3a47ff96951dcc76ac9d6e94103171ab76211213d27", size = 3990441, upload-time = "2026-06-08T21:17:19.747Z" },
+]
+
+[[package]]
 name = "llvmlite"
 version = "0.43.0"
 source = { registry = "https://pypi.tuna.tsinghua.edu.cn/simple" }
@@ -630,6 +646,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "libtorrent" },
     { name = "openai-whisper" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -642,6 +659,7 @@ dependencies = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.128,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "libtorrent", specifier = ">=2.0,<3" },
     { name = "openai-whisper", specifier = ">=20250625" },
     { name = "pytest", specifier = ">=8,<9" },
     { name = "pytest-asyncio", specifier = ">=1.2,<2" },

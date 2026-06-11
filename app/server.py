@@ -606,7 +606,8 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
                 "enabled": True,
                 "status": (
                     "ollama"
-                    if service.config.get("aiTags") and service.config.get("ollama")
+                    if service.app_config.ai_tags.model
+                    and service.app_config.ollama.url
                     else "metadata"
                 ),
             },
@@ -687,6 +688,206 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         except Exception as error:
             raise http_error(
                 500, "Failed to reindex", error, service.root_dir, service.assets_root
+            )
+
+    @app.post("/api/admin/videos/delete")
+    async def admin_delete_videos(
+        request: Request,
+        payload: Optional[Dict[str, Any]] = Body(default=None),
+    ) -> Dict[str, Any]:
+        payload = payload or {}
+        files = payload.get("files")
+        relative_paths = files if isinstance(files, list) else [str(payload.get("file") or "")]
+        try:
+            return await service.admin.delete_videos(bearer_token(request), relative_paths)
+        except FileNotFoundError:
+            raise HTTPException(
+                status_code=404, detail={"error": "Video not found in index"}
+            )
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to move videos to trash",
+                error,
+                service.root_dir,
+                service.assets_root,
+            )
+
+    @app.post("/api/admin/import/upload")
+    async def admin_import_upload(
+        request: Request,
+        filename: str = Query(..., min_length=1),
+        targetDir: str = "imports",
+    ) -> Dict[str, Any]:
+        try:
+            return await service.admin.import_upload(
+                bearer_token(request),
+                filename,
+                targetDir,
+                request.stream(),
+            )
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to upload video",
+                error,
+                service.root_dir,
+                service.assets_root,
+            )
+
+    @app.post("/api/admin/import/page/parse")
+    async def admin_import_parse_page(
+        request: Request,
+        payload: Optional[Dict[str, Any]] = Body(default=None),
+    ) -> Dict[str, Any]:
+        payload = payload or {}
+        try:
+            return await service.admin.parse_import_page(
+                bearer_token(request), str(payload.get("url") or "")
+            )
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to parse page",
+                error,
+                service.root_dir,
+                service.assets_root,
+            )
+
+    @app.post("/api/admin/import/url")
+    async def admin_import_url(
+        request: Request,
+        payload: Optional[Dict[str, Any]] = Body(default=None),
+    ) -> Dict[str, Any]:
+        payload = payload or {}
+        try:
+            return await service.admin.submit_url_import(
+                bearer_token(request),
+                str(payload.get("url") or ""),
+                str(payload.get("targetDir") or "imports"),
+                str(payload.get("filename") or "") or None,
+            )
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to submit URL import",
+                error,
+                service.root_dir,
+                service.assets_root,
+            )
+
+    @app.post("/api/admin/import/magnet")
+    async def admin_import_magnet(
+        request: Request,
+        payload: Optional[Dict[str, Any]] = Body(default=None),
+    ) -> Dict[str, Any]:
+        payload = payload or {}
+        try:
+            return await service.admin.submit_magnet_import(
+                bearer_token(request),
+                str(payload.get("magnet") or ""),
+                str(payload.get("targetDir") or "imports"),
+            )
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to submit magnet import",
+                error,
+                service.root_dir,
+                service.assets_root,
+            )
+
+    @app.get("/api/admin/import/jobs")
+    async def admin_import_jobs(request: Request) -> Dict[str, Any]:
+        try:
+            return await service.admin.list_import_jobs(bearer_token(request))
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to get import jobs",
+                error,
+                service.root_dir,
+                service.assets_root,
+            )
+
+    @app.get("/api/admin/trash")
+    async def admin_trash(
+        request: Request,
+        page: int = Query(1, ge=1),
+        limit: int = Query(50, ge=1, le=100),
+        search: str = "",
+    ) -> Dict[str, Any]:
+        try:
+            return await service.admin.list_trash(
+                bearer_token(request), page, limit, search
+            )
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to get trash",
+                error,
+                service.root_dir,
+                service.assets_root,
+            )
+
+    @app.post("/api/admin/trash/restore")
+    async def admin_restore_trash(
+        request: Request,
+        payload: Optional[Dict[str, Any]] = Body(default=None),
+    ) -> Dict[str, Any]:
+        payload = payload or {}
+        ids = payload.get("ids")
+        item_ids = ids if isinstance(ids, list) else [str(payload.get("id") or "")]
+        try:
+            return await service.admin.restore_trash_items(
+                bearer_token(request), item_ids
+            )
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to restore trash items",
+                error,
+                service.root_dir,
+                service.assets_root,
+            )
+
+    @app.post("/api/admin/trash/delete")
+    async def admin_delete_trash(
+        request: Request,
+        payload: Optional[Dict[str, Any]] = Body(default=None),
+    ) -> Dict[str, Any]:
+        payload = payload or {}
+        ids = payload.get("ids")
+        item_ids = ids if isinstance(ids, list) else [str(payload.get("id") or "")]
+        try:
+            return await service.admin.delete_trash_items(
+                bearer_token(request), item_ids
+            )
+        except (HTTPException, AdminAuthenticationError, AdminValidationError):
+            raise
+        except Exception as error:
+            raise http_error(
+                500,
+                "Failed to delete trash items",
+                error,
+                service.root_dir,
+                service.assets_root,
             )
 
     @app.get("/api/admin/videos/status")

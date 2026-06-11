@@ -1,14 +1,14 @@
 const { createApp } = Vue;
 const {
-  formatDuration,
-  formatSize,
-  watchUrl,
-  pushRecent
-} = MediaLibrary;
-const {
   AdminShell,
   AdminUserMenu
 } = window.AdminLayout;
+const {
+  AdminAddPage,
+  AdminJobsPage,
+  AdminTrashPage,
+  AdminVideosPage
+} = window.AdminPages;
 
 const ADMIN_TOKEN_KEY = "mediaLibrary.adminToken";
 const ADMIN_MENU_ITEMS = [
@@ -16,6 +16,16 @@ const ADMIN_MENU_ITEMS = [
     key: "videos",
     label: "视频管理",
     icon: "bi-collection-play"
+  },
+  {
+    key: "add",
+    label: "视频添加",
+    icon: "bi-plus-circle"
+  },
+  {
+    key: "trash",
+    label: "回收站",
+    icon: "bi-trash3"
   },
   {
     key: "jobs",
@@ -26,8 +36,12 @@ const ADMIN_MENU_ITEMS = [
 
 createApp({
   components: {
+    AdminAddPage,
+    AdminJobsPage,
     AdminShell,
-    AdminUserMenu
+    AdminTrashPage,
+    AdminUserMenu,
+    AdminVideosPage
   },
   data() {
     return {
@@ -41,28 +55,19 @@ createApp({
       loginError: "",
       menuItems: ADMIN_MENU_ITEMS,
       activeMenu: "videos",
+      pageLoading: {
+        videos: false,
+        add: false,
+        trash: false,
+        jobs: false
+      },
       userMenuOpen: false,
-      statusModalOpen: false,
-      videos: [],
-      videosLoading: false,
       pageError: "",
       reindexing: false,
-      searchDraft: "",
-      search: "",
-      pagination: {
-        page: 1,
-        limit: 50,
-        total: 0,
-        totalPages: 0
-      },
+      videosTotal: 0,
+      trashTotal: 0,
       index: {},
       cacheJobs: {},
-      selected: null,
-      status: {},
-      statusLoading: false,
-      statusMessage: "",
-      actionBusy: false,
-      subtitleLang: "auto",
       passwordForm: {
         currentPassword: "",
         newPassword: ""
@@ -85,16 +90,14 @@ createApp({
     activeMenuTitle() {
       return this.activeMenuItem ? this.activeMenuItem.label : "后台管理";
     },
+    currentLoading() {
+      return Boolean(this.pageLoading[this.activeMenu]);
+    },
     indexText() {
       if (this.index && this.index.building) {
         return "building";
       }
       return this.index && this.index.lastBuiltAt ? "ready" : "startup";
-    },
-    resultText() {
-      const page = this.pagination.totalPages ? `第 ${this.pagination.page}/${this.pagination.totalPages} 页` : "暂无分页";
-      const search = this.search ? ` · 搜索 ${this.search}` : "";
-      return `${page}${search}`;
     }
   },
   mounted() {
@@ -103,8 +106,6 @@ createApp({
     }
   },
   methods: {
-    formatDuration,
-    formatSize,
     async request(url, options = {}) {
       const headers = new Headers(options.headers || {});
       if (this.token) {
@@ -127,7 +128,6 @@ createApp({
       try {
         const data = await this.request("/api/admin/me");
         this.user = data.user || null;
-        await this.loadVideos(1);
       } catch {
         this.clearSession();
       }
@@ -148,7 +148,6 @@ createApp({
         this.token = data.token || "";
         this.user = data.user || null;
         localStorage.setItem(ADMIN_TOKEN_KEY, this.token);
-        await this.loadVideos(1);
       } catch (error) {
         this.loginError = error.message || "登录失败";
       } finally {
@@ -167,11 +166,11 @@ createApp({
       this.token = "";
       this.user = null;
       this.userMenuOpen = false;
-      this.statusModalOpen = false;
       localStorage.removeItem(ADMIN_TOKEN_KEY);
     },
     switchMenu(menu) {
       this.activeMenu = menu;
+      this.pageError = "";
       this.userMenuOpen = false;
     },
     toggleUserMenu() {
@@ -180,128 +179,52 @@ createApp({
       }
       this.userMenuOpen = !this.userMenuOpen;
     },
-    closeStatusModal() {
-      this.statusModalOpen = false;
-      this.statusMessage = "";
-    },
-    openStatusModal(video) {
-      this.selected = video;
-      this.status = {};
-      this.statusMessage = "";
-      this.statusModalOpen = true;
-      this.loadVideoStatus();
+    setPageLoading(menu, value) {
+      this.pageLoading = {
+        ...this.pageLoading,
+        [menu]: value
+      };
     },
     async refresh() {
-      await this.loadVideos(this.pagination.page);
-      if (this.selected) {
-        await this.loadVideoStatus();
-      }
-    },
-    async loadVideos(page = 1) {
-      this.videosLoading = true;
       this.pageError = "";
-      const query = new URLSearchParams({
-        page: String(page),
-        limit: String(this.pagination.limit)
-      });
-      if (this.search) {
-        query.set("search", this.search);
+      const refName = `${this.activeMenu}Page`;
+      const page = this.$refs[refName];
+      if (page && typeof page.refresh === "function") {
+        await page.refresh();
       }
-      try {
-        const data = await this.request(`/api/admin/videos?${query.toString()}`);
-        this.videos = Array.isArray(data.videos) ? data.videos : [];
-        this.pagination.page = data.page || page;
-        this.pagination.total = data.total || 0;
-        this.pagination.totalPages = data.totalPages || 0;
-        this.index = data.index || {};
-        this.cacheJobs = data.cacheJobs || {};
-        if (!this.selected && this.videos.length) {
-          this.selected = this.videos[0];
-        }
-      } catch (error) {
-        this.pageError = error.message || "无法获取视频列表";
-      } finally {
-        this.videosLoading = false;
-      }
-    },
-    applySearch() {
-      this.search = this.searchDraft;
-      this.selected = null;
-      this.status = {};
-      this.loadVideos(1);
-    },
-    clearSearch() {
-      this.searchDraft = "";
-      this.search = "";
-      this.selected = null;
-      this.status = {};
-      this.loadVideos(1);
     },
     async reindex() {
       this.reindexing = true;
       this.pageError = "";
       try {
         const data = await this.request("/api/admin/videos/reindex", { method: "POST" });
-        this.index = data.index || {};
-        await this.loadVideos(1);
+        this.applySummary(data);
+        const videosPage = this.$refs.videosPage;
+        if (videosPage && typeof videosPage.loadVideos === "function") {
+          await videosPage.loadVideos(1);
+        }
       } catch (error) {
         this.pageError = error.message || "重建索引失败";
       } finally {
         this.reindexing = false;
       }
     },
-    selectVideo(video) {
-      this.openStatusModal(video);
-    },
-    async loadVideoStatus() {
-      if (!this.selected) {
-        return;
+    applySummary(summary = {}) {
+      if (typeof summary.videosTotal === "number") {
+        this.videosTotal = summary.videosTotal;
+      } else if (typeof summary.total === "number") {
+        this.videosTotal = summary.total;
       }
-      this.statusLoading = true;
-      this.statusMessage = "";
-      const query = new URLSearchParams({
-        file: this.selected.relativePath,
-        lang: this.subtitleLang
-      });
-      try {
-        this.status = await this.request(`/api/admin/videos/status?${query.toString()}`);
-      } catch (error) {
-        this.statusMessage = error.message || "状态获取失败";
-      } finally {
-        this.statusLoading = false;
+      if (typeof summary.trashTotal === "number") {
+        this.trashTotal = summary.trashTotal;
+      } else if (summary.trash && typeof summary.trash.total === "number") {
+        this.trashTotal = summary.trash.total;
       }
-    },
-    async prepareTranscode() {
-      await this.runVideoAction("/api/admin/videos/transcode/prepare", "转码任务已提交");
-    },
-    async prepareSubtitles() {
-      await this.runVideoAction("/api/admin/videos/subtitles/prepare", "字幕任务已提交", {
-        lang: this.subtitleLang
-      });
-    },
-    async prepareAiTags() {
-      await this.runVideoAction("/api/admin/videos/ai-tags", "AI 标签任务已提交");
-    },
-    async runVideoAction(url, message, extra = {}) {
-      if (!this.selected) {
-        return;
+      if (summary.index) {
+        this.index = summary.index;
       }
-      this.actionBusy = true;
-      this.statusMessage = "";
-      try {
-        await this.request(url, {
-          method: "POST",
-          body: JSON.stringify({
-            file: this.selected.relativePath,
-            ...extra
-          })
-        });
-        this.statusMessage = message;
-        await this.loadVideoStatus();
-      } catch (error) {
-        this.statusMessage = error.message || "操作失败";
-      } finally {
-        this.actionBusy = false;
+      if (summary.cacheJobs) {
+        this.cacheJobs = summary.cacheJobs;
       }
     },
     async changePassword() {
@@ -324,34 +247,12 @@ createApp({
         this.passwordLoading = false;
       }
     },
-    openWatch(video) {
-      if (!video) {
-        return;
-      }
-      pushRecent(video);
-      window.open(watchUrl(video), "_blank", "noopener");
-    },
     cacheStatus(key) {
       const job = this.cacheJobs && this.cacheJobs[key];
       if (!job) {
         return "idle";
       }
       return job.running ? `${job.ready || 0}/${job.total || 0}` : (job.status || "idle");
-    },
-    statusText(status) {
-      return status || "unknown";
-    },
-    badgeClass(status) {
-      if (status === "ready" || status === "completed") {
-        return "text-bg-success";
-      }
-      if (status === "processing" || status === "running") {
-        return "text-bg-info";
-      }
-      if (status === "error" || status === "failed") {
-        return "text-bg-danger";
-      }
-      return "text-bg-secondary";
     }
   }
 }).mount("#admin-app");

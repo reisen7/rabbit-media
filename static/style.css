@@ -172,6 +172,11 @@ body.player-page-fullscreen-lock {
   padding: 1rem;
 }
 
+.admin-page-stack {
+  display: grid;
+  gap: 1rem;
+}
+
 .admin-list-panel,
 .admin-status-modal {
   border: 1px solid var(--bs-border-color);
@@ -181,7 +186,7 @@ body.player-page-fullscreen-lock {
 
 .admin-stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   gap: 0.75rem;
 }
 
@@ -220,6 +225,55 @@ body.player-page-fullscreen-lock {
   width: min(100%, 34rem);
 }
 
+.admin-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 3.25rem;
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid var(--bs-border-color);
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.admin-mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.admin-import-body {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.admin-import-target {
+  max-width: 36rem;
+}
+
+.admin-import-pane {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 52rem;
+}
+
+.admin-candidate-list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.admin-candidate-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius-sm);
+  background: rgba(255, 255, 255, 0.025);
+}
+
 .admin-table-wrap {
   max-height: calc(100vh - 16.5rem);
   overflow: auto;
@@ -238,15 +292,29 @@ body.player-page-fullscreen-lock {
   width: 100%;
 }
 
-.admin-file-button {
+.admin-select-col {
+  width: 2.75rem;
+  text-align: center;
+}
+
+.admin-file-button,
+.admin-file-copy {
   display: grid;
   width: 100%;
   min-width: 0;
+}
+
+.admin-file-button {
   color: var(--bs-body-color);
   text-decoration: none;
 }
 
-.admin-file-button span {
+.admin-file-copy {
+  gap: 0.1rem;
+}
+
+.admin-file-button span,
+.admin-file-copy span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -946,6 +1014,19 @@ body.player-page-fullscreen-lock {
   .admin-panel-header {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .admin-bulk-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .admin-bulk-bar .btn {
+    justify-content: center;
+  }
+
+  .admin-candidate-row {
+    grid-template-columns: 1fr;
   }
 
   .admin-search {

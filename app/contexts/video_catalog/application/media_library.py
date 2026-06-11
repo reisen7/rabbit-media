@@ -10,8 +10,7 @@ from app.contexts.video_catalog.application.cache_batches import CacheBatchMixin
 from app.contexts.video_catalog.application.indexing import VideoIndexingMixin
 from app.contexts.video_catalog.application.metadata import VideoMetadataMixin
 from app.contexts.video_catalog.application.queries import VideoQueryMixin
-from app.contexts.video_catalog.application.tagging import resolve_tag_keywords
-from app.support.utils import create_bulk_job_status, get_nested, parse_int, redact_local_paths
+from app.support.utils import create_bulk_job_status, redact_local_paths
 
 
 class MediaLibraryApplication(
@@ -26,24 +25,19 @@ class MediaLibraryApplication(
     # Build service state from config and prepare cache-backed helpers.
     def __init__(self, root_dir: Optional[Path] = None) -> None:
         self.root_dir = (root_dir or Path.cwd()).resolve()
-        app_config = load_app_config(self.root_dir)
-        self.app_config = app_config
-        self.config = app_config.values
-        self.port = app_config.port
-        self.cache_root = app_config.cache_root
-        self.assets_root = app_config.assets_root
-        self.tag_keywords = resolve_tag_keywords(self.config)
+        self.app_config = load_app_config(self.root_dir)
+        self.port = self.app_config.port
+        self.cache_root = self.app_config.cache_root
+        self.assets_root = self.app_config.assets_root
         self.index_file = self.cache_root / "video-index.json"
         self.codec_cache_file = self.cache_root / "video-codec-cache.json"
         self.thumb_cache_dir = self.cache_root / "thumb"
-        self.executor = ThreadPoolExecutor(max_workers=max(8, (os.cpu_count() or 4) * 2))
-        self.max_concurrent_probes = max(
-            1,
-            parse_int(get_nested(self.config, ["server", "maxConcurrentProbes"], 2), 2),
+        self.executor = ThreadPoolExecutor(
+            max_workers=max(8, (os.cpu_count() or 4) * 2)
         )
-        self.max_concurrent_thumbnails = max(
-            1,
-            parse_int(get_nested(self.config, ["server", "maxConcurrentThumbnails"], 2), 2),
+        self.max_concurrent_probes = self.app_config.server.max_concurrent_probes
+        self.max_concurrent_thumbnails = (
+            self.app_config.server.max_concurrent_thumbnails
         )
         self.probe_semaphore: Optional[asyncio.Semaphore] = None
         self.probe_semaphore_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -51,9 +45,8 @@ class MediaLibraryApplication(
         self.thumbnail_semaphore_loop: Optional[asyncio.AbstractEventLoop] = None
         self.live_transcode_lock: Optional[asyncio.Lock] = None
         self.live_transcode_lock_loop: Optional[asyncio.AbstractEventLoop] = None
-        self.max_active_live_transcodes = max(
-            1,
-            parse_int(get_nested(self.config, ["server", "maxActiveLiveTranscodes"], 2), 2),
+        self.max_active_live_transcodes = (
+            self.app_config.server.max_active_live_transcodes
         )
         self.video_index = []
         self.video_index_by_path: Dict[str, Dict[str, Any]] = {}
@@ -65,6 +58,10 @@ class MediaLibraryApplication(
         self.ai_tag_lock: Optional[asyncio.Lock] = None
         self.ai_tag_lock_loop: Optional[asyncio.AbstractEventLoop] = None
         self.active_live_transcodes: Dict[str, Dict[str, Any]] = {}
+        # Convert TagKeyword to tuples for backward compatibility
+        self.tag_keywords = [
+            (kw.tag, kw.keywords) for kw in self.app_config.tags.keywords
+        ]
         self.index_status: Dict[str, Any] = {
             "building": False,
             "lastBuiltAt": None,
@@ -96,7 +93,10 @@ class MediaLibraryApplication(
     # Return the event-loop-local lock used by live transcode requests.
     def get_live_transcode_lock(self) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
-        if self.live_transcode_lock is None or self.live_transcode_lock_loop is not loop:
+        if (
+            self.live_transcode_lock is None
+            or self.live_transcode_lock_loop is not loop
+        ):
             self.live_transcode_lock = asyncio.Lock()
             self.live_transcode_lock_loop = loop
         return self.live_transcode_lock
@@ -132,7 +132,10 @@ class MediaLibraryApplication(
     # Return the event-loop-local semaphore used to limit thumbnail jobs.
     def _get_thumbnail_semaphore(self) -> asyncio.Semaphore:
         loop = asyncio.get_running_loop()
-        if self.thumbnail_semaphore is None or self.thumbnail_semaphore_loop is not loop:
+        if (
+            self.thumbnail_semaphore is None
+            or self.thumbnail_semaphore_loop is not loop
+        ):
             self.thumbnail_semaphore = asyncio.Semaphore(self.max_concurrent_thumbnails)
             self.thumbnail_semaphore_loop = loop
         return self.thumbnail_semaphore

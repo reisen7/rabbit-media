@@ -1,5 +1,5 @@
 import asyncio
-from typing import Any, Dict, List, Optional, Protocol
+from typing import Any, AsyncIterable, Dict, List, Optional, Protocol
 
 from app.contexts.admin.domain.errors import AdminAuthenticationError, AdminValidationError
 from app.contexts.admin.domain.models import AdminPrincipal, AdminSession
@@ -40,6 +40,12 @@ class AdminCatalog(Protocol):
     async def rebuild_video_index(self, reason: str = "manual") -> List[Dict[str, Any]]:
         ...
 
+    async def remove_indexed_videos(self, relative_paths: List[str], reason: str = "admin-delete") -> Dict[str, Any]:
+        ...
+
+    async def restore_indexed_videos(self, relative_paths: List[str], reason: str = "admin-restore") -> Dict[str, Any]:
+        ...
+
     async def stat_indexed_video(self, relative_path: str) -> Optional[Dict[str, Any]]:
         ...
 
@@ -66,6 +72,62 @@ class AdminSubtitles(Protocol):
         ...
 
 
+class AdminTrash(Protocol):
+    def ensure_trash_dir(self) -> None:
+        ...
+
+    def count(self) -> int:
+        ...
+
+    def list_items(self, page: int, limit: int, search: str = "") -> Dict[str, Any]:
+        ...
+
+    def move_to_trash(self, sources: List[Dict[str, Any]]) -> Dict[str, Any]:
+        ...
+
+    def restore_items(self, item_ids: List[str]) -> Dict[str, Any]:
+        ...
+
+    def delete_items(self, item_ids: List[str]) -> Dict[str, Any]:
+        ...
+
+
+class AdminVideoImports(Protocol):
+    async def save_upload(
+        self,
+        filename: str,
+        target_dir: str,
+        chunks: AsyncIterable[bytes],
+    ) -> Dict[str, Any]:
+        ...
+
+    def parse_page(self, page_url: str) -> Dict[str, Any]:
+        ...
+
+    def create_url_job(
+        self,
+        url: str,
+        target_dir: str,
+        filename: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        ...
+
+    def run_url_job(self, job_id: str) -> Dict[str, Any]:
+        ...
+
+    def create_magnet_job(self, magnet: str, target_dir: str) -> Dict[str, Any]:
+        ...
+
+    def run_magnet_job(self, job_id: str) -> Dict[str, Any]:
+        ...
+
+    def list_jobs(self, limit: int = 50) -> Dict[str, Any]:
+        ...
+
+    def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        ...
+
+
 class AdminUseCases:
     """Administrator authentication and management orchestration."""
 
@@ -75,6 +137,8 @@ class AdminUseCases:
         catalog: AdminCatalog,
         transcoding: AdminTranscoding,
         subtitles: AdminSubtitles,
+        trash: AdminTrash,
+        imports: AdminVideoImports,
         initial_username: str,
         initial_password: str,
     ) -> None:
@@ -82,12 +146,15 @@ class AdminUseCases:
         self.catalog = catalog
         self.transcoding = transcoding
         self.subtitles = subtitles
+        self.trash = trash
+        self.imports = imports
         self.initial_username = initial_username
         self.initial_password = initial_password
 
     async def initialize(self) -> None:
         await asyncio.to_thread(self.repository.initialize, self.initial_username, self.initial_password)
         await asyncio.to_thread(self.repository.purge_expired_sessions)
+        await asyncio.to_thread(self.trash.ensure_trash_dir)
 
     async def login(self, username: str, password: str) -> Dict[str, Any]:
         username = username.strip()
@@ -124,11 +191,15 @@ class AdminUseCases:
 
     async def list_videos(self, token: str, page: int, limit: int, search: str = "", tag: str = "") -> Dict[str, Any]:
         await self.require_session(token)
-        data = await self.catalog.get_videos_by_page(page, limit, search, tag)
+        data, trash_total = await asyncio.gather(
+            self.catalog.get_videos_by_page(page, limit, search, tag),
+            asyncio.to_thread(self.trash.count),
+        )
         return {
             **data,
             "index": self.catalog.index_status,
             "cacheJobs": self.catalog.cache_jobs,
+            "trash": {"total": trash_total},
         }
 
     async def rebuild_index(self, token: str) -> Dict[str, Any]:
@@ -198,6 +269,160 @@ class AdminUseCases:
         source = await self._source_or_error(relative_path)
         return await self.catalog.prepare_ai_tags(source, force=force)
 
+    async def delete_videos(self, token: str, relative_paths: List[str]) -> Dict[str, Any]:
+        await self.require_session(token)
+        paths = self._clean_unique_values(relative_paths)
+        if not paths:
+            raise AdminValidationError("Select at least one video")
+
+        sources = []
+        errors = []
+        for relative_path in paths:
+            source = await self.catalog.stat_indexed_video(relative_path)
+            if not source:
+                errors.append(
+                    {"relativePath": relative_path, "error": "Video not found in index"}
+                )
+                continue
+            sources.append(source)
+
+        if not sources:
+            raise FileNotFoundError("Video not found in index")
+
+        trash_result = await asyncio.to_thread(self.trash.move_to_trash, sources)
+        moved_items = list(trash_result.get("items") or [])
+        errors.extend(list(trash_result.get("errors") or []))
+        if moved_items:
+            await self.catalog.remove_indexed_videos(
+                [item["relativePath"] for item in moved_items], "admin-trash"
+            )
+        trash_total = trash_result.get("total")
+        if trash_total is None:
+            trash_total = await asyncio.to_thread(self.trash.count)
+        return {
+            "deleted": len(moved_items),
+            "items": moved_items,
+            "errors": errors,
+            "index": self.catalog.index_status,
+            "trash": {"total": int(trash_total or 0)},
+        }
+
+    async def list_trash(self, token: str, page: int, limit: int, search: str = "") -> Dict[str, Any]:
+        await self.require_session(token)
+        return await asyncio.to_thread(self.trash.list_items, page, limit, search)
+
+    async def restore_trash_items(self, token: str, item_ids: List[str]) -> Dict[str, Any]:
+        await self.require_session(token)
+        ids = self._clean_unique_values(item_ids)
+        if not ids:
+            raise AdminValidationError("Select at least one trash item")
+        trash_result = await asyncio.to_thread(self.trash.restore_items, ids)
+        restored_items = list(trash_result.get("items") or [])
+        if restored_items:
+            await self.catalog.restore_indexed_videos(
+                [item["relativePath"] for item in restored_items], "admin-restore"
+            )
+        return {
+            "restored": len(restored_items),
+            "items": restored_items,
+            "errors": list(trash_result.get("errors") or []),
+            "index": self.catalog.index_status,
+            "trash": {"total": int(trash_result.get("total") or 0)},
+        }
+
+    async def delete_trash_items(self, token: str, item_ids: List[str]) -> Dict[str, Any]:
+        await self.require_session(token)
+        ids = self._clean_unique_values(item_ids)
+        if not ids:
+            raise AdminValidationError("Select at least one trash item")
+        trash_result = await asyncio.to_thread(self.trash.delete_items, ids)
+        deleted_items = list(trash_result.get("items") or [])
+        return {
+            "deleted": len(deleted_items),
+            "items": deleted_items,
+            "errors": list(trash_result.get("errors") or []),
+            "trash": {"total": int(trash_result.get("total") or 0)},
+        }
+
+    async def import_upload(
+        self,
+        token: str,
+        filename: str,
+        target_dir: str,
+        chunks: AsyncIterable[bytes],
+    ) -> Dict[str, Any]:
+        await self.require_session(token)
+        if not filename:
+            raise AdminValidationError("Filename is required")
+        try:
+            item = await self.imports.save_upload(filename, target_dir, chunks)
+        except ValueError as error:
+            raise AdminValidationError(str(error))
+        await self.catalog.rebuild_video_index("admin-import-upload")
+        return {
+            "status": "ready",
+            "item": item,
+            "total": len(self.catalog.video_index),
+            "index": self.catalog.index_status,
+        }
+
+    async def parse_import_page(self, token: str, page_url: str) -> Dict[str, Any]:
+        await self.require_session(token)
+        try:
+            return await asyncio.to_thread(self.imports.parse_page, page_url)
+        except ValueError as error:
+            raise AdminValidationError(str(error))
+
+    async def submit_url_import(
+        self,
+        token: str,
+        url: str,
+        target_dir: str,
+        filename: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        await self.require_session(token)
+        try:
+            job = await asyncio.to_thread(
+                self.imports.create_url_job, url, target_dir, filename
+            )
+        except ValueError as error:
+            raise AdminValidationError(str(error))
+        asyncio.create_task(self._run_import_job(job["id"], "url"))
+        return {"job": job}
+
+    async def submit_magnet_import(
+        self, token: str, magnet: str, target_dir: str
+    ) -> Dict[str, Any]:
+        await self.require_session(token)
+        try:
+            job = await asyncio.to_thread(
+                self.imports.create_magnet_job, magnet, target_dir
+            )
+        except ValueError as error:
+            raise AdminValidationError(str(error))
+        asyncio.create_task(self._run_import_job(job["id"], "magnet"))
+        return {"job": job}
+
+    async def list_import_jobs(self, token: str) -> Dict[str, Any]:
+        await self.require_session(token)
+        data = await asyncio.to_thread(self.imports.list_jobs)
+        return {
+            **data,
+            "total": len(self.catalog.video_index),
+            "index": self.catalog.index_status,
+        }
+
+    async def _run_import_job(self, job_id: str, job_type: str) -> None:
+        if job_type == "url":
+            job = await asyncio.to_thread(self.imports.run_url_job, job_id)
+        else:
+            job = await asyncio.to_thread(self.imports.run_magnet_job, job_id)
+        if job.get("status") == "completed":
+            try:
+                await self.catalog.rebuild_video_index(f"admin-import-{job_type}")
+            except Exception:
+                pass
+
     async def require_session(self, token: str) -> AdminPrincipal:
         if not token:
             raise AdminAuthenticationError("Administrator login required")
@@ -226,3 +451,16 @@ class AdminUseCases:
             data["cueCount"] = len(data.get("cues") or [])
             data.pop("cues", None)
         return data
+
+    def _clean_unique_values(self, values: List[str]) -> List[str]:
+        cleaned = []
+        seen = set()
+        for value in values:
+            if not isinstance(value, str):
+                continue
+            text = value.strip()
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            cleaned.append(text)
+        return cleaned
