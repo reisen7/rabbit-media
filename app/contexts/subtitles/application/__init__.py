@@ -1,1 +1,0 @@
-"""Subtitles application use cases."""

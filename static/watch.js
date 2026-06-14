@@ -88,6 +88,14 @@ createApp({
       pageFullscreenFallback: false,
       orientationLockActive: false,
       orientationLockUnsupported: false,
+      castState: "idle",
+      castPending: false,
+      castMessage: "",
+      castRemoteElement: null,
+      castDevices: [],
+      castDevicesOpen: false,
+      castDiscovering: false,
+      castActiveDeviceId: "",
       viewportWidth: window.innerWidth || 0,
       viewportHeight: window.innerHeight || 0,
       requestSerial: 0
@@ -210,6 +218,39 @@ createApp({
     pageFullscreenTitle() {
       return this.isPageFullscreen ? "退出页面全屏" : "页面全屏";
     },
+    castButtonClass() {
+      if (this.castState === "connected") {
+        return "btn-info is-connected";
+      }
+      if (this.castPending || this.castState === "connecting") {
+        return "btn-outline-info is-pending";
+      }
+      if (this.castState === "error") {
+        return "btn-outline-warning";
+      }
+      return "btn-outline-secondary";
+    },
+    castIcon() {
+      if (this.castState === "connected") {
+        return "bi-broadcast-pin";
+      }
+      if (this.castPending || this.castState === "connecting") {
+        return "bi-broadcast";
+      }
+      return "bi-cast";
+    },
+    castTitle() {
+      if (this.castPending || this.castState === "connecting") {
+        return "正在投屏";
+      }
+      if (this.castState === "connected") {
+        return "已投屏到局域网设备";
+      }
+      if (this.castMessage) {
+        return this.castMessage;
+      }
+      return "局域网投屏";
+    },
     orientationHintVisible() {
       return this.isPageFullscreen && this.orientationLockUnsupported && this.viewportHeight > this.viewportWidth;
     },
@@ -308,6 +349,7 @@ createApp({
     window.removeEventListener("orientationchange", this.updateViewportSize);
     this.unlockOrientation();
     this.setPageFullscreenFallback(false);
+    this.unbindCastEvents();
     this.clearTimers();
     this.disconnectPlayerObserver();
     this.disposeVideoPlayer();
@@ -364,6 +406,8 @@ createApp({
       this.videoPlayer.ready(() => {
         this.applyPlaybackRate();
         this.applyVolume();
+        this.enableAirPlay();
+        this.bindCastEvents();
         this.updatePlayerStageSize();
         this.syncLiveControlState();
       });
@@ -391,6 +435,19 @@ createApp({
       }
       const tech = player.tech(true);
       return tech && typeof tech.el === "function" ? tech.el() : null;
+    },
+    getCastElement() {
+      return this.getPlayerTechElement() || this.$refs.nativePlayer || this.$refs.player || null;
+    },
+    enableAirPlay() {
+      const elements = [this.$refs.nativePlayer, this.$refs.player, this.getPlayerTechElement()];
+      elements.forEach(element => {
+        if (element && typeof element.setAttribute === "function") {
+          element.setAttribute("x-webkit-airplay", "allow");
+          element.removeAttribute("disableRemotePlayback");
+          element.disableRemotePlayback = false;
+        }
+      });
     },
     playerCurrentTime() {
       const player = this.getPlayer();
@@ -547,6 +604,8 @@ createApp({
         player.src = url;
         player.load();
         this.applyVolume();
+        this.enableAirPlay();
+        this.bindCastEvents();
       } else {
         const nativePlayer = this.$refs.nativePlayer;
         if (nativePlayer) {
@@ -557,6 +616,164 @@ createApp({
         player.src({ src: url, type: this.sourceTypeForMode(mode) });
         player.load();
         this.applyVolume();
+        this.enableAirPlay();
+        this.bindCastEvents();
+      }
+    },
+    syncCastState() {
+      const element = this.getCastElement();
+      if (!element || !element.remote) {
+        return;
+      }
+      const state = element.remote.state;
+      if (state === "connected" || state === "connecting") {
+        this.castState = state;
+      } else if (!this.castPending) {
+        this.castState = "idle";
+      }
+    },
+    bindCastEvents() {
+      const element = this.getCastElement();
+      if (element === this.castRemoteElement) {
+        return;
+      }
+      this.unbindCastEvents();
+      if (!element) {
+        this.castRemoteElement = null;
+        return;
+      }
+      if (element.remote && typeof element.remote.addEventListener === "function") {
+        element.remote.addEventListener("connecting", this.onRemoteConnecting);
+        element.remote.addEventListener("connect", this.onRemoteConnect);
+        element.remote.addEventListener("disconnect", this.onRemoteDisconnect);
+      }
+      element.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", this.onAirPlayTargetChange);
+      this.castRemoteElement = element;
+      this.syncCastState();
+    },
+    unbindCastEvents() {
+      const element = this.castRemoteElement;
+      if (!element) {
+        this.castRemoteElement = null;
+        return;
+      }
+      if (element.remote && typeof element.remote.removeEventListener === "function") {
+        element.remote.removeEventListener("connecting", this.onRemoteConnecting);
+        element.remote.removeEventListener("connect", this.onRemoteConnect);
+        element.remote.removeEventListener("disconnect", this.onRemoteDisconnect);
+      }
+      element.removeEventListener("webkitcurrentplaybacktargetiswirelesschanged", this.onAirPlayTargetChange);
+      this.castRemoteElement = null;
+    },
+    onRemoteConnecting() {
+      this.castState = "connecting";
+      this.castMessage = "";
+    },
+    onRemoteConnect() {
+      this.castState = "connected";
+      this.castMessage = "";
+      this.castPending = false;
+    },
+    onRemoteDisconnect() {
+      this.castState = "idle";
+      this.castPending = false;
+      this.castMessage = "";
+    },
+    onAirPlayTargetChange(event) {
+      const element = event && event.currentTarget;
+      if (element && element.webkitCurrentPlaybackTargetIsWireless) {
+        this.castState = "connected";
+        this.castPending = false;
+        this.castMessage = "";
+        return;
+      }
+      this.castState = "idle";
+      this.castPending = false;
+      this.castMessage = "";
+    },
+    async requestCast() {
+      this.castDevicesOpen = !this.castDevicesOpen;
+      if (this.castDevicesOpen && this.castDevices.length === 0) {
+        await this.discoverCastDevices();
+      }
+    },
+    async discoverCastDevices() {
+      this.castDiscovering = true;
+      this.castMessage = "正在搜索局域网设备";
+      try {
+        const data = await API.json("/api/cast/devices?timeout=2");
+        this.castDevices = Array.isArray(data.devices) ? data.devices : [];
+        this.castMessage = this.castDevices.length ? "" : "没有发现 DLNA 设备";
+      } catch (error) {
+        this.castDevices = [];
+        this.castState = "error";
+        this.castMessage = error.message || "搜索投屏设备失败";
+      } finally {
+        this.castDiscovering = false;
+      }
+    },
+    async castToDevice(device) {
+      if (!this.selectedVideo || !device) {
+        return;
+      }
+      this.castPending = true;
+      this.castState = "connecting";
+      this.castActiveDeviceId = device.id;
+      this.castMessage = `正在投屏到 ${device.name || "DLNA 设备"}`;
+      try {
+        const data = await API.json("/api/cast/play", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            file: this.selectedVideo.relativePath,
+            deviceId: device.id,
+            mode: this.canDirectPlay ? "direct" : "transcode"
+          })
+        });
+        this.castState = "connected";
+        this.castMessage = `已投屏到 ${(data.device && data.device.name) || device.name || "DLNA 设备"}`;
+        this.castDevicesOpen = false;
+      } catch (error) {
+        this.castState = "error";
+        this.castMessage = error.message || "投屏失败";
+      } finally {
+        this.castPending = false;
+      }
+    },
+    async requestBrowserCast() {
+      const element = this.getCastElement();
+      if (!element) {
+        this.castState = "error";
+        this.castMessage = "播放器还没有准备好";
+        return;
+      }
+      this.enableAirPlay();
+      this.castPending = true;
+      this.castState = "connecting";
+      this.castMessage = "";
+      this.bindCastEvents();
+      try {
+        if (element.remote && typeof element.remote.prompt === "function") {
+          await element.remote.prompt();
+          this.syncCastState();
+          if (element.remote.state === "disconnected") {
+            this.castState = "idle";
+          }
+          return;
+        }
+        if (typeof element.webkitShowPlaybackTargetPicker === "function") {
+          element.webkitShowPlaybackTargetPicker();
+          this.castState = "idle";
+          return;
+        }
+        this.castState = "error";
+        this.castMessage = "当前浏览器不支持投屏";
+      } catch (error) {
+        const name = error && error.name ? error.name : "";
+        this.castState = "error";
+        this.castMessage = name === "NotFoundError" ? "没有找到可用投屏设备" : "投屏未启动";
+      } finally {
+        this.castPending = false;
       }
     },
     fullscreenElement() {

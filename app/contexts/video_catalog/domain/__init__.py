@@ -1,1 +1,0 @@
-"""Video catalog domain types."""

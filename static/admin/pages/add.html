@@ -1,0 +1,269 @@
+<div class="admin-page-stack">
+  <div v-if="pageError" class="alert alert-danger">{{ pageError }}</div>
+  <div v-if="message" class="alert alert-info">{{ message }}</div>
+
+  <section class="admin-list-panel">
+    <div class="admin-panel-header">
+      <div>
+        <h2 class="h5 mb-1">视频添加</h2>
+        <div class="small text-body-secondary">上传、磁力下载和页面候选解析</div>
+      </div>
+      <div class="admin-mode-switch" role="tablist" aria-label="添加方式">
+        <button
+          v-for="mode in modes"
+          :key="mode.key"
+          class="btn btn-sm"
+          :class="activeMode === mode.key ? 'btn-info' : 'btn-outline-secondary'"
+          type="button"
+          @click="switchMode(mode.key)"
+        >
+          <i class="bi" :class="mode.icon"></i>
+          <span class="ms-1">{{ mode.label }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="admin-import-body">
+      <div class="admin-import-target">
+        <label class="form-label" for="admin-import-target">保存目录</label>
+        <div class="input-group">
+          <span class="input-group-text"><i class="bi bi-folder2-open"></i></span>
+          <input id="admin-import-target" v-model.trim="targetDir" class="form-control" placeholder="imports" />
+        </div>
+      </div>
+
+      <div v-if="activeMode === 'upload'" class="admin-import-pane">
+        <label class="form-label" for="admin-upload-file">选择视频文件</label>
+        <input id="admin-upload-file" class="form-control" type="file" accept="video/*,.mkv,.ts,.m2ts" @change="onFileChange" />
+        <div v-if="uploadFile" class="admin-state-row mt-3">
+          <span class="admin-state-label"><i class="bi bi-file-earmark-play"></i> {{ uploadFile.name }}</span>
+          <span class="badge text-bg-secondary">{{ formatSize(uploadFile.size) }}</span>
+        </div>
+        <button class="btn btn-info mt-3" type="button" :disabled="loading || !uploadFile" @click="uploadSelectedFile">
+          <i class="bi" :class="loading ? 'bi-hourglass-split' : 'bi-upload'"></i>
+          <span class="ms-1">{{ loading && uploadProgressName ? "上传中" : "上传" }}</span>
+        </button>
+      </div>
+
+      <div v-else-if="activeMode === 'magnet'" class="admin-import-pane admin-import-pane-wide">
+        <label class="form-label" for="admin-magnet">磁力链接</label>
+        <textarea id="admin-magnet" v-model.trim="magnet" class="form-control" rows="4" placeholder="magnet:?xt=urn:btih:..."></textarea>
+
+        <div class="mt-2">
+          <label class="form-label" for="admin-trackers">
+            Tracker 服务器
+            <small class="text-body-secondary fw-normal ms-1">可选，每行一个</small>
+          </label>
+          <textarea id="admin-trackers" v-model.trim="magnetTrackers" class="form-control" rows="3" placeholder="udp://tracker.opentrackr.org:1337"></textarea>
+        </div>
+
+        <details class="mt-2">
+          <summary class="form-label mb-1" style="cursor:pointer">
+            <i class="bi bi-globe2"></i>
+            全局 Tracker 订阅
+            <small class="text-body-secondary fw-normal ms-1">自动应用到所有磁力</small>
+            <span v-if="trackerSources.length" class="badge text-bg-secondary ms-1">{{ trackerSources.length }}</span>
+          </summary>
+          <div class="border rounded p-2 bg-body-tertiary small">
+            <div v-if="trackerSources.length === 0" class="text-body-secondary py-1">暂无订阅</div>
+            <div v-for="source in trackerSources" :key="source.id" class="d-flex align-items-center gap-2 py-1 border-bottom border-light">
+              <i class="bi bi-link-45deg flex-shrink-0"></i>
+              <span class="text-truncate flex-grow-1">{{ source.url }}</span>
+              <span v-if="source.error" class="text-danger small" title="刷新失败">{{ source.trackers.length }} 个</span>
+              <span v-else class="text-body-secondary small">{{ source.trackers.length }} 个</span>
+              <button class="btn btn-outline-danger btn-sm py-0 px-1" type="button" @click="removeTrackerSource(source.id)" title="删除">
+                <i class="bi bi-x"></i>
+              </button>
+            </div>
+            <div class="input-group input-group-sm mt-2">
+              <input v-model.trim="newTrackerUrl" class="form-control" placeholder="https://cf.trackerslist.com/best.txt" />
+              <button class="btn btn-outline-info" type="button" :disabled="loading || !newTrackerUrl" @click="addTrackerSource">
+                <i class="bi bi-plus-lg"></i>
+                <span class="ms-1">添加</span>
+              </button>
+            </div>
+            <button class="btn btn-outline-secondary btn-sm mt-2" type="button" :disabled="loading || trackerSources.length === 0" @click="refreshTrackerSources">
+              <i class="bi" :class="refreshingTrackers ? 'bi-hourglass-split' : 'bi-arrow-clockwise'"></i>
+              <span class="ms-1">{{ refreshingTrackers ? "刷新中…" : "刷新全部" }}</span>
+            </button>
+          </div>
+        </details>
+
+        <div class="admin-import-actions mt-3">
+          <button class="btn btn-outline-info" type="button" :disabled="loading || !magnet" @click="parseMagnet">
+            <i class="bi" :class="parsingMagnet ? 'bi-hourglass-split' : 'bi-search'"></i>
+            <span class="ms-1">{{ parsingMagnet ? "解析中…" : "解析文件列表" }}</span>
+          </button>
+          <button class="btn btn-info" type="button" :disabled="loading || !magnet" @click="submitMagnet">
+            <i class="bi bi-download"></i>
+            <span class="ms-1">直接下载全部视频</span>
+          </button>
+        </div>
+
+        <!-- Magnet file selection table -->
+        <div v-if="magnetFiles.length > 0" class="admin-magnet-picker mt-3">
+          <div class="admin-panel-header admin-magnet-picker-header">
+            <div>
+              <h3 class="admin-magnet-title h6 mb-0">
+                <span>种子文件列表</span>
+                <span class="badge text-bg-info admin-magnet-name">{{ magnetName }}</span>
+              </h3>
+              <div class="small text-body-secondary">总大小 {{ formatSize(magnetTotalSize) }} · {{ magnetFiles.length }} 个文件</div>
+            </div>
+            <div class="admin-panel-actions admin-magnet-actions">
+              <button class="btn btn-outline-secondary btn-sm" type="button" @click="selectAllVideos">全选视频</button>
+              <button class="btn btn-outline-secondary btn-sm" type="button" @click="deselectAll">取消全选</button>
+              <button class="btn btn-info btn-sm" type="button" :disabled="loading || selectedMagnetCount === 0" @click="submitMagnetWithSelection">
+                <i class="bi bi-download"></i>
+                <span class="ms-1">下载选中 ({{ selectedMagnetCount }})</span>
+              </button>
+            </div>
+          </div>
+          <div class="admin-magnet-file-list">
+            <div class="admin-magnet-file-head" aria-hidden="true">
+              <span></span>
+              <span>文件</span>
+              <span>目录</span>
+              <span>大小</span>
+            </div>
+            <div v-for="file in magnetFiles" :key="file.index" class="admin-magnet-file-row">
+              <label class="admin-magnet-file-label" :title="file.path || file.name">
+                <input type="checkbox" :value="file.index" v-model="selectedMagnetFiles" :disabled="loading" />
+                <span class="admin-state-label admin-magnet-file-copy ms-2">
+                  <i class="bi" :class="file.isVideo ? 'bi-file-play' : 'bi-file-earmark'"></i>
+                  <span class="admin-magnet-file-name">{{ file.name }}</span>
+                </span>
+              </label>
+              <small class="admin-magnet-file-path text-body-secondary" :title="file.displayPath">{{ file.displayPath || "根目录" }}</small>
+              <span class="badge text-bg-secondary admin-magnet-file-size">{{ formatSize(file.size) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="admin-import-pane">
+        <label class="form-label" for="admin-page-url">页面地址</label>
+        <div class="input-group">
+          <span class="input-group-text"><i class="bi bi-globe2"></i></span>
+          <input id="admin-page-url" v-model.trim="pageUrl" class="form-control" type="url" placeholder="https://example.com/page" />
+          <button class="btn btn-outline-info" type="button" :disabled="loading || !pageUrl" @click="parsePage">解析</button>
+        </div>
+        <div v-if="parsedCandidates.length" class="admin-candidate-list mt-3">
+          <div v-for="candidate in parsedCandidates" :key="candidate.url" class="admin-candidate-row">
+            <div class="min-w-0">
+              <div class="admin-state-label">
+                <i class="bi" :class="candidateIcon(candidate.type)"></i>
+                <span class="text-uppercase small">{{ candidate.type }}</span>
+                <span class="fw-semibold text-truncate">{{ candidate.name }}</span>
+              </div>
+              <div class="small text-body-secondary text-truncate">{{ candidate.url }}</div>
+            </div>
+            <button class="btn btn-outline-info btn-sm" type="button" :disabled="loading" @click="importCandidate(candidate)">
+              <i class="bi bi-download"></i>
+              <span class="ms-1">导入</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="admin-list-panel">
+    <div class="admin-panel-header">
+      <div>
+        <h2 class="h5 mb-1">导入任务</h2>
+        <div class="small text-body-secondary">最近提交的下载任务 <span v-if="autoRefresh" class="text-info">· 自动刷新中</span></div>
+      </div>
+      <div class="admin-panel-actions">
+        <button class="btn btn-outline-secondary btn-sm" type="button" @click="toggleAutoRefresh">
+          <i class="bi" :class="autoRefresh ? 'bi-pause-circle' : 'bi-play-circle'"></i>
+          <span class="ms-1">{{ autoRefresh ? "停止刷新" : "自动刷新" }}</span>
+        </button>
+        <button class="btn btn-outline-info btn-sm" type="button" :disabled="loading" @click="loadJobs">
+          <i class="bi bi-arrow-clockwise"></i>
+          <span class="ms-1">刷新</span>
+        </button>
+      </div>
+    </div>
+    <div v-if="jobs.length === 0" class="empty-panel">
+      <i class="bi bi-inbox"></i>
+      <span>暂无导入任务</span>
+    </div>
+    <div v-else class="admin-job-grid">
+      <div v-for="job in jobs" :key="job.id" class="admin-job-card">
+        <div class="admin-job-info">
+          <div class="admin-state-label admin-job-title">
+            <i class="bi" :class="job.type === 'magnet' ? 'bi-magnet' : 'bi-link-45deg'"></i>
+            <span class="text-truncate fw-semibold">{{ job.filename || job.source || job.name || job.id }}</span>
+          </div>
+          <div class="small text-body-secondary text-truncate" v-if="job.targetDir">保存至 {{ job.targetDir }}</div>
+          <div class="small text-body-secondary" v-if="job.type === 'magnet' && job.trackerCount != null">
+            已应用 {{ job.trackerCount }} 个 Tracker
+          </div>
+
+          <!-- Progress bar for active jobs -->
+          <div v-if="job.status === 'running'" class="mt-2">
+            <div class="progress admin-job-progress">
+              <div class="progress-bar progress-bar-striped progress-bar-animated" :style="{ width: jobProgress(job) + '%' }"></div>
+            </div>
+            <div class="admin-job-metrics mt-1">
+              <span>{{ jobProgress(job) }}%</span>
+              <span class="ms-3" v-if="job.downloadRate">↓ {{ formatSpeed(job.downloadRate) }}</span>
+              <span class="ms-3" v-if="job.totalSize">{{ formatSize(job.downloaded || 0) }} / {{ formatSize(job.totalSize) }}</span>
+              <span class="ms-3" v-if="job.eta > 0">剩余 {{ formatDuration(job.eta) }}</span>
+              <span class="ms-3" v-if="job.connections != null">{{ job.connections }} 连接</span>
+            </div>
+          </div>
+
+          <!-- Downloaded files for completed jobs -->
+          <div v-if="job.status === 'completed' && job.downloadedFiles && job.downloadedFiles.length" class="small text-success mt-1">
+            已下载 {{ job.downloadedFiles.length }} 个文件
+          </div>
+
+          <div class="small mt-1" :class="jobErrorClass(job)">
+            <span v-if="job.error">{{ job.error }}</span>
+            <span v-else-if="job.updatedAt" class="text-body-tertiary">{{ formatTime(job.updatedAt) }}</span>
+          </div>
+        </div>
+
+        <div class="admin-job-actions">
+          <span class="badge" :class="jobBadgeClass(job.status)">{{ jobStatusLabel(job.status) }}</span>
+          <div class="d-flex gap-1 mt-2" v-if="job.status === 'queued'">
+            <button class="btn btn-outline-danger btn-sm" type="button" @click="cancelJob(job.id)" title="取消">
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+          <div class="d-flex gap-1 mt-2" v-if="job.status === 'running'">
+            <button class="btn btn-outline-warning btn-sm" type="button" @click="pauseJob(job.id)" title="暂停">
+              <i class="bi bi-pause-fill"></i>
+            </button>
+            <button class="btn btn-outline-danger btn-sm" type="button" @click="cancelJob(job.id)" title="取消">
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+          <div class="d-flex gap-1 mt-2" v-if="job.status === 'paused'">
+            <button class="btn btn-outline-info btn-sm" type="button" @click="resumeJob(job.id)" title="继续">
+              <i class="bi bi-play-fill"></i>
+            </button>
+            <button class="btn btn-outline-danger btn-sm" type="button" @click="cancelJob(job.id)" title="取消">
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+          <div class="d-flex gap-1 mt-2" v-if="job.status === 'failed' || job.status === 'cancelled'">
+            <button class="btn btn-outline-info btn-sm" type="button" @click="retryJob(job)" title="重试">
+              <i class="bi bi-arrow-repeat"></i>
+            </button>
+            <button class="btn btn-outline-danger btn-sm" type="button" @click="removeJob(job.id)" title="删除记录">
+              <i class="bi bi-trash3"></i>
+            </button>
+          </div>
+          <div class="d-flex gap-1 mt-2" v-if="job.status === 'completed'">
+            <button class="btn btn-outline-danger btn-sm" type="button" @click="removeJob(job.id)" title="删除记录">
+              <i class="bi bi-trash3"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>

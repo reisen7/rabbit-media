@@ -54,6 +54,7 @@ def _read_json_file(path: Path, fallback: Any) -> Any:
 @dataclass(frozen=True)
 class ServerConfig:
     """Server configuration."""
+
     port: int
     max_active_live_transcodes: int
     max_concurrent_probes: int
@@ -63,18 +64,21 @@ class ServerConfig:
 @dataclass(frozen=True)
 class CacheConfig:
     """Cache configuration."""
+
     root: Path
 
 
 @dataclass(frozen=True)
 class AssetsConfig:
     """Assets configuration."""
+
     root: Path
 
 
 @dataclass(frozen=True)
 class AdminConfig:
     """Admin configuration."""
+
     database_path: Path
     initial_username: str
     initial_password: str
@@ -84,6 +88,7 @@ class AdminConfig:
 @dataclass(frozen=True)
 class TagKeyword:
     """Single tag keyword rule."""
+
     tag: str
     keywords: List[str]
 
@@ -91,18 +96,21 @@ class TagKeyword:
 @dataclass(frozen=True)
 class TagsConfig:
     """Tags configuration."""
+
     keywords: List[TagKeyword]
 
 
 @dataclass(frozen=True)
 class OllamaConfig:
     """Ollama configuration."""
+
     url: str
 
 
 @dataclass(frozen=True)
 class AiTagsConfig:
     """AI tagging configuration."""
+
     model: str
     tag_profile: str
     frame_interval_seconds: int
@@ -117,6 +125,7 @@ class AiTagsConfig:
 @dataclass(frozen=True)
 class SubtitleLanguageHints:
     """Language hints for subtitle detection."""
+
     ko: List[str]
     ja: List[str]
     zh: List[str]
@@ -126,6 +135,7 @@ class SubtitleLanguageHints:
 @dataclass(frozen=True)
 class SubtitleBackground:
     """Background subtitle configuration."""
+
     enabled: bool
     interval_ms: int
     batch_size: int
@@ -135,6 +145,7 @@ class SubtitleBackground:
 @dataclass(frozen=True)
 class SubtitleOllamaConfig:
     """Ollama configuration for subtitles."""
+
     model: str
     frame_interval_seconds: int
     max_frames: int
@@ -144,6 +155,7 @@ class SubtitleOllamaConfig:
 @dataclass(frozen=True)
 class SubtitlesConfig:
     """Subtitles configuration."""
+
     generator: str
     language: str
     target_language: str
@@ -158,6 +170,7 @@ class SubtitlesConfig:
 @dataclass(frozen=True)
 class WhisperConfig:
     """Whisper configuration."""
+
     bin: str
     model: str
     threads: int
@@ -169,6 +182,7 @@ class WhisperConfig:
 @dataclass(frozen=True)
 class AppConfig:
     """Application configuration."""
+
     root_dir: Path
     server: ServerConfig
     cache: CacheConfig
@@ -207,7 +221,9 @@ def _resolve_cache_root(root_dir: Path, config: Dict[str, Any]) -> Path:
     raw_value = _get_nested(config, ["cache", "dir"], ".cache")
     value = str(raw_value or ".cache").strip() or ".cache"
     configured_path = Path(value)
-    resolved = (configured_path if configured_path.is_absolute() else root_dir / configured_path).resolve()
+    resolved = (
+        configured_path if configured_path.is_absolute() else root_dir / configured_path
+    ).resolve()
     if resolved == root_dir.resolve():
         return (root_dir / ".cache").resolve()
     return resolved
@@ -220,16 +236,22 @@ def _resolve_assets_root(root_dir: Path, config: Dict[str, Any]) -> Path:
         raw_value = _get_nested(config, ["assets", "path"], ".")
     value = str(raw_value or ".").strip() or "."
     configured_path = Path(value)
-    return (configured_path if configured_path.is_absolute() else root_dir / configured_path).resolve()
+    return (
+        configured_path if configured_path.is_absolute() else root_dir / configured_path
+    ).resolve()
 
 
-def _resolve_admin_database_path(root_dir: Path, cache_root: Path, config: Dict[str, Any]) -> Path:
+def _resolve_admin_database_path(
+    root_dir: Path, cache_root: Path, config: Dict[str, Any]
+) -> Path:
     """Resolve the admin database path."""
     raw_value = _get_nested(config, ["admin", "database"], None)
     if raw_value is None:
         raw_value = _get_nested(config, ["admin", "db"], cache_root / "admin.sqlite3")
     configured_path = Path(str(raw_value or cache_root / "admin.sqlite3"))
-    return (configured_path if configured_path.is_absolute() else root_dir / configured_path).resolve()
+    return (
+        configured_path if configured_path.is_absolute() else root_dir / configured_path
+    ).resolve()
 
 
 def _resolve_subtitle_languages(config: Dict[str, Any]) -> Set[str]:
@@ -323,70 +345,139 @@ def load_app_config(root_dir: Path) -> AppConfig:
     server_config = ServerConfig(
         port=_parse_int(_get_nested(config_values, ["server", "port"], 3000), 3000),
         max_active_live_transcodes=max(
-            1, _parse_int(_get_nested(config_values, ["server", "maxActiveLiveTranscodes"], 2), 2)
+            1,
+            _parse_int(
+                _get_nested(config_values, ["server", "maxActiveLiveTranscodes"], 2), 2
+            ),
         ),
         max_concurrent_probes=max(
-            1, _parse_int(_get_nested(config_values, ["server", "maxConcurrentProbes"], 2), 2)
+            1,
+            _parse_int(
+                _get_nested(config_values, ["server", "maxConcurrentProbes"], 2), 2
+            ),
         ),
         max_concurrent_thumbnails=max(
-            1, _parse_int(_get_nested(config_values, ["server", "maxConcurrentThumbnails"], 2), 2)
+            1,
+            _parse_int(
+                _get_nested(config_values, ["server", "maxConcurrentThumbnails"], 2), 2
+            ),
         ),
     )
 
     # Admin config
     admin_config = AdminConfig(
         database_path=_resolve_admin_database_path(root_dir, cache_root, config_values),
-        initial_username=str(_get_nested(config_values, ["admin", "initialUsername"], "admin") or "admin").strip()
+        initial_username=str(
+            _get_nested(config_values, ["admin", "initialUsername"], "admin") or "admin"
+        ).strip()
         or "admin",
-        initial_password=str(_get_nested(config_values, ["admin", "initialPassword"], "admin") or "admin"),
-        session_hours=max(1, _parse_int(_get_nested(config_values, ["admin", "sessionHours"], 24), 24)),
+        initial_password=str(
+            _get_nested(config_values, ["admin", "initialPassword"], "admin") or "admin"
+        ),
+        session_hours=max(
+            1, _parse_int(_get_nested(config_values, ["admin", "sessionHours"], 24), 24)
+        ),
     )
 
     # Subtitles background config
     background_raw = _get_nested(config_values, ["subtitles", "background"], {})
     subtitles_background = SubtitleBackground(
-        enabled=bool(background_raw.get("enabled", False)) if isinstance(background_raw, dict) else False,
+        enabled=(
+            bool(background_raw.get("enabled", False))
+            if isinstance(background_raw, dict)
+            else False
+        ),
         interval_ms=max(
             1000,
             _parse_int(
-                background_raw.get("intervalMs", 300000) if isinstance(background_raw, dict) else 300000, 300000
+                (
+                    background_raw.get("intervalMs", 300000)
+                    if isinstance(background_raw, dict)
+                    else 300000
+                ),
+                300000,
             ),
         ),
         batch_size=max(
-            1, _parse_int(background_raw.get("batchSize", 1) if isinstance(background_raw, dict) else 1, 1)
+            1,
+            _parse_int(
+                (
+                    background_raw.get("batchSize", 1)
+                    if isinstance(background_raw, dict)
+                    else 1
+                ),
+                1,
+            ),
         ),
         scan_limit=max(
-            1, _parse_int(background_raw.get("scanLimit", 80) if isinstance(background_raw, dict) else 80, 80)
+            1,
+            _parse_int(
+                (
+                    background_raw.get("scanLimit", 80)
+                    if isinstance(background_raw, dict)
+                    else 80
+                ),
+                80,
+            ),
         ),
     )
 
     # Subtitles Ollama config
     ollama_raw = _get_nested(config_values, ["subtitles", "ollama"], {})
     subtitles_ollama = SubtitleOllamaConfig(
-        model=str(ollama_raw.get("model", "openbmb/minicpm-v4.5") if isinstance(ollama_raw, dict) else "")
-        .strip(),
+        model=str(
+            ollama_raw.get("model", "openbmb/minicpm-v4.5")
+            if isinstance(ollama_raw, dict)
+            else ""
+        ).strip(),
         frame_interval_seconds=max(
             1,
             _parse_int(
-                ollama_raw.get("frameIntervalSeconds", 30) if isinstance(ollama_raw, dict) else 30, 30
+                (
+                    ollama_raw.get("frameIntervalSeconds", 30)
+                    if isinstance(ollama_raw, dict)
+                    else 30
+                ),
+                30,
             ),
         ),
-        max_frames=max(1, _parse_int(ollama_raw.get("maxFrames", 60) if isinstance(ollama_raw, dict) else 60, 60)),
-        batch_size=max(1, _parse_int(ollama_raw.get("batchSize", 4) if isinstance(ollama_raw, dict) else 4, 4)),
+        max_frames=max(
+            1,
+            _parse_int(
+                ollama_raw.get("maxFrames", 60) if isinstance(ollama_raw, dict) else 60,
+                60,
+            ),
+        ),
+        batch_size=max(
+            1,
+            _parse_int(
+                ollama_raw.get("batchSize", 4) if isinstance(ollama_raw, dict) else 4, 4
+            ),
+        ),
     )
 
     # Subtitles config
     subtitles_config = SubtitlesConfig(
-        generator=str(_get_nested(config_values, ["subtitles", "generator"], "whisper") or "whisper").strip(),
-        language=str(_get_nested(config_values, ["subtitles", "language"], "auto") or "auto").strip(),
-        target_language=str(_get_nested(config_values, ["subtitles", "targetLanguage"], "zh") or "zh").strip(),
+        generator=str(
+            _get_nested(config_values, ["subtitles", "generator"], "whisper")
+            or "whisper"
+        ).strip(),
+        language=str(
+            _get_nested(config_values, ["subtitles", "language"], "auto") or "auto"
+        ).strip(),
+        target_language=str(
+            _get_nested(config_values, ["subtitles", "targetLanguage"], "zh") or "zh"
+        ).strip(),
         languages=_resolve_subtitle_languages(config_values),
         language_hints=_resolve_subtitle_language_hints(config_values),
         background=subtitles_background,
         ollama=subtitles_ollama,
         device=_resolve_subtitle_device(config_values),
         translate_threads=max(
-            1, _parse_int(_get_nested(config_values, ["subtitles", "translateThreads"], 6), 6)
+            1,
+            _parse_int(
+                _get_nested(config_values, ["subtitles", "translateThreads"], 6), 6
+            ),
         ),
     )
 
@@ -394,10 +485,14 @@ def load_app_config(root_dir: Path) -> AppConfig:
     whisper_config = WhisperConfig(
         bin=str(_get_nested(config_values, ["whisper", "bin"], "") or "").strip(),
         model=str(_get_nested(config_values, ["whisper", "model"], "") or "").strip(),
-        threads=max(1, _parse_int(_get_nested(config_values, ["whisper", "threads"], 4), 4)),
+        threads=max(
+            1, _parse_int(_get_nested(config_values, ["whisper", "threads"], 4), 4)
+        ),
         gpu=bool(_get_nested(config_values, ["whisper", "gpu"], False)),
         device=_parse_int(_get_nested(config_values, ["whisper", "device"], 0), 0),
-        flash_attention=bool(_get_nested(config_values, ["whisper", "flashAttention"], False)),
+        flash_attention=bool(
+            _get_nested(config_values, ["whisper", "flashAttention"], False)
+        ),
     )
 
     # AI Tags config
@@ -408,15 +503,33 @@ def load_app_config(root_dir: Path) -> AppConfig:
 
     ai_tags_config = AiTagsConfig(
         model=str(_get_nested(config_values, ["aiTags", "model"], "") or "").strip(),
-        tag_profile=str(_get_nested(config_values, ["aiTags", "tagProfile"], "adult") or "adult").strip(),
+        tag_profile=str(
+            _get_nested(config_values, ["aiTags", "tagProfile"], "adult") or "adult"
+        ).strip(),
         frame_interval_seconds=max(
-            1, _parse_int(_get_nested(config_values, ["aiTags", "frameIntervalSeconds"], 45), 45)
+            1,
+            _parse_int(
+                _get_nested(config_values, ["aiTags", "frameIntervalSeconds"], 45), 45
+            ),
         ),
-        max_frames=max(1, _parse_int(_get_nested(config_values, ["aiTags", "maxFrames"], 60), 60)),
-        batch_size=max(1, _parse_int(_get_nested(config_values, ["aiTags", "batchSize"], 2), 2)),
-        image_max_width=max(64, _parse_int(_get_nested(config_values, ["aiTags", "imageMaxWidth"], 384), 384)),
+        max_frames=max(
+            1, _parse_int(_get_nested(config_values, ["aiTags", "maxFrames"], 60), 60)
+        ),
+        batch_size=max(
+            1, _parse_int(_get_nested(config_values, ["aiTags", "batchSize"], 2), 2)
+        ),
+        image_max_width=max(
+            64,
+            _parse_int(
+                _get_nested(config_values, ["aiTags", "imageMaxWidth"], 384), 384
+            ),
+        ),
         request_timeout_ms=max(
-            1000, _parse_int(_get_nested(config_values, ["aiTags", "requestTimeoutMs"], 120000), 120000)
+            1000,
+            _parse_int(
+                _get_nested(config_values, ["aiTags", "requestTimeoutMs"], 120000),
+                120000,
+            ),
         ),
         sample_start_ratio=start_ratio,
         sample_end_ratio=end_ratio,
@@ -429,7 +542,9 @@ def load_app_config(root_dir: Path) -> AppConfig:
         assets=AssetsConfig(root=assets_root),
         admin=admin_config,
         tags=TagsConfig(keywords=_resolve_tag_keywords(config_values)),
-        ollama=OllamaConfig(url=str(_get_nested(config_values, ["ollama", "url"], "") or "").strip()),
+        ollama=OllamaConfig(
+            url=str(_get_nested(config_values, ["ollama", "url"], "") or "").strip()
+        ),
         ai_tags=ai_tags_config,
         subtitles=subtitles_config,
         whisper=whisper_config,

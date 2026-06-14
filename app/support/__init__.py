@@ -1,1 +1,1 @@
-"""Cross-cutting technical helpers used by multiple bounded contexts."""
+"""Cross-cutting technical helpers shared by routers, services, and repositories."""

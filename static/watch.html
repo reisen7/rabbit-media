@@ -78,6 +78,7 @@
                           class="native-media-player media-player"
                           playsinline
                           webkit-playsinline
+                          x-webkit-airplay="allow"
                           preload="metadata"
                           @loadedmetadata="onLoadedMetadata"
                           @durationchange="updatePlaybackProgress"
@@ -93,6 +94,7 @@
                             class="video-js vjs-default-skin media-player"
                             playsinline
                             webkit-playsinline
+                            x-webkit-airplay="allow"
                             preload="metadata"
                           ></video>
                         </div>
@@ -210,6 +212,46 @@
                             <span class="badge rounded-pill" :class="statusBadgeClass">{{ playbackStatus }}</span>
                             <span class="small text-body-secondary">{{ transcodeMessage }}</span>
                           </div>
+                          <div class="cast-panel">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                              <button
+                                class="btn btn-sm cast-btn"
+                                :class="castButtonClass"
+                                type="button"
+                                :disabled="castPending || castDiscovering"
+                                @click="requestCast"
+                                :title="castTitle"
+                              >
+                                <i class="bi" :class="castIcon"></i>
+                                <span class="ms-1">局域网投屏</span>
+                              </button>
+                              <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="castDiscovering" @click="discoverCastDevices">
+                                <i class="bi" :class="castDiscovering ? 'bi-hourglass-split' : 'bi-arrow-clockwise'"></i>
+                                <span class="ms-1">搜索设备</span>
+                              </button>
+                              <button class="btn btn-sm btn-outline-secondary" type="button" @click="requestBrowserCast" title="调用浏览器原生投屏">
+                                <i class="bi bi-cast"></i>
+                                <span class="ms-1">浏览器投屏</span>
+                              </button>
+                            </div>
+                            <div v-if="castMessage" class="small text-body-secondary">{{ castMessage }}</div>
+                            <div v-if="castDevicesOpen" class="cast-device-list">
+                              <button
+                                v-for="device in castDevices"
+                                :key="device.id"
+                                class="btn btn-outline-secondary btn-sm cast-device"
+                                type="button"
+                                :disabled="castPending"
+                                @click="castToDevice(device)"
+                              >
+                                <i class="bi" :class="castActiveDeviceId === device.id && castState === 'connected' ? 'bi-broadcast-pin' : 'bi-display'"></i>
+                                <span class="text-truncate">{{ device.name }}</span>
+                              </button>
+                              <div v-if="!castDiscovering && castDevices.length === 0" class="small text-body-tertiary">
+                                支持 DLNA 的电视或盒子会显示在这里。
+                              </div>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -277,7 +319,7 @@
                           @click="openTag(tag)"
                         >{{ tag }}</button>
                       </div>
-                      <div class="row g-2">
+                      <div class="row g-2 meta-grid">
                         <meta-item label="大小" :value="formatSize(selectedVideo.size)"></meta-item>
                         <meta-item label="时长" :value="formatDuration(selectedVideo.duration)"></meta-item>
                         <meta-item label="视频编码" :value="selectedVideo.videoCodec || selectedVideo.codec || 'unknown'"></meta-item>

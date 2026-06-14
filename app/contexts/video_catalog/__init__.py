@@ -1,1 +1,0 @@
-"""Video catalog bounded context."""

@@ -1,31 +1,32 @@
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from app.contexts.admin.application.use_cases import AdminUseCases
-from app.contexts.admin.infrastructure.sqlite_admin_repository import (
+from app.services.admin_service import AdminService
+from app.repositories.admin_repository import (
     SQLiteAdminRepository,
 )
-from app.contexts.admin.infrastructure.trash_service import AdminTrashService
-from app.contexts.admin.infrastructure.video_import_service import (
+from app.repositories.trash_repository import TrashRepository
+from app.infrastructure.video_import_service import (
     AdminVideoImportService,
 )
-from app.contexts.playback.application.use_cases import PlaybackUseCases
-from app.contexts.subtitles.application.use_cases import SubtitleUseCases
-from app.contexts.subtitles.infrastructure.subtitle_service import SubtitleService
-from app.contexts.thumbnails.application.use_cases import ThumbnailUseCases
-from app.contexts.transcoding.application.use_cases import TranscodingUseCases
-from app.contexts.thumbnails.infrastructure.thumbnail_service import ThumbnailService
-from app.contexts.transcoding.infrastructure.ffmpeg_transcode_service import (
+from app.services.playback_service import PlaybackService
+from app.infrastructure.dlna_casting import DlnaCastService
+from app.services.subtitles_service import SubtitleServiceFacade
+from app.infrastructure.subtitle_service import SubtitleService
+from app.services.thumbnail_service import ThumbnailServiceFacade
+from app.services.transcode_service import TranscodeServiceFacade
+from app.infrastructure.thumbnail_service import ThumbnailService
+from app.infrastructure.ffmpeg_transcode_service import (
     TranscodeService,
 )
-from app.contexts.transcoding.infrastructure.live_transcode_service import (
+from app.infrastructure.live_transcode_service import (
     LiveTranscodeService,
 )
-from app.contexts.video_catalog.application.media_library import MediaLibraryApplication
+from app.services.media_library_service import MediaLibraryService
 
 
-class ApplicationContainer(MediaLibraryApplication):
-    """Application composition root for the domain-horizontal contexts."""
+class ApplicationContainer(MediaLibraryService):
+    """Application composition root for the three-layer architecture."""
 
     def __init__(self, root_dir: Optional[Path] = None) -> None:
         super().__init__(root_dir=root_dir)
@@ -50,19 +51,20 @@ class ApplicationContainer(MediaLibraryApplication):
             self.max_active_live_transcodes,
             self.get_live_transcode_lock,
         )
-        self.transcoding = TranscodingUseCases(
+        self.transcoding = TranscodeServiceFacade(
             self.transcode_service, self.live_transcode_service
         )
-        self.subtitles = SubtitleUseCases(self.subtitle_service)
-        self.thumbnails = ThumbnailUseCases(
+        self.subtitles = SubtitleServiceFacade(self.subtitle_service)
+        self.thumbnails = ThumbnailServiceFacade(
             self.thumbnail_service, lambda: self.codec_cache
         )
-        self.playback = PlaybackUseCases(self)
+        self.dlna_casting = DlnaCastService()
+        self.playback = PlaybackService(self, self.dlna_casting)
         self.admin_repository = SQLiteAdminRepository(
             self.app_config.admin.database_path,
             self.app_config.admin.session_hours,
         )
-        self.admin_trash = AdminTrashService(
+        self.admin_trash = TrashRepository(
             self.cache_root / "trash",
             self.assets_root,
         )
@@ -70,7 +72,7 @@ class ApplicationContainer(MediaLibraryApplication):
             self.assets_root,
             self.cache_root,
         )
-        self.admin = AdminUseCases(
+        self.admin = AdminService(
             self.admin_repository,
             catalog=self,
             transcoding=self.transcoding,

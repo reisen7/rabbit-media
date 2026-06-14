@@ -1,1 +1,0 @@
-"""Subtitles presentation adapters."""

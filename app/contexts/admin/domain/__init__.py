@@ -1,1 +1,0 @@
-"""Pure administrator domain types."""

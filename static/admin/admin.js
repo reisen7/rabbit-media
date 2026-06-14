@@ -3,12 +3,6 @@ const {
   AdminShell,
   AdminUserMenu
 } = window.AdminLayout;
-const {
-  AdminAddPage,
-  AdminJobsPage,
-  AdminTrashPage,
-  AdminVideosPage
-} = window.AdminPages;
 
 const ADMIN_TOKEN_KEY = "mediaLibrary.adminToken";
 const ADMIN_MENU_ITEMS = [
@@ -33,6 +27,16 @@ const ADMIN_MENU_ITEMS = [
     icon: "bi-activity"
   }
 ];
+
+(function boot() {
+  var pages = window.AdminPages || {};
+  var promises = pages._promises || [];
+
+  Promise.all(promises).then(function () {
+    var AdminAddPage = pages.AdminAddPage;
+    var AdminJobsPage = pages.AdminJobsPage;
+    var AdminTrashPage = pages.AdminTrashPage;
+    var AdminVideosPage = pages.AdminVideosPage;
 
 createApp({
   components: {
@@ -256,3 +260,5 @@ createApp({
     }
   }
 }).mount("#admin-app");
+  });
+})();

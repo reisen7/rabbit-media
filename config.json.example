@@ -9,7 +9,7 @@
         "dir": ".cache"
     },
     "assets": {
-        "dir": "."
+        "dir": "assets"
     },
     "admin": {
         "database": ".cache/admin.sqlite3",
@@ -63,7 +63,7 @@
     },
     "whisper": {
         "bin": "F:/tools/whisper-cublas/Release/whisper-cli.exe",
-        "model": "models/ggml-large-v3.bin",
+        "model": "F:/tools/models/ggml-large-v3.bin",
         "threads": 4,
         "gpu": true,
         "device": 0,

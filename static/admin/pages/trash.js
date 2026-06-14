@@ -191,107 +191,16 @@
         }
       }
     },
-    template: `
-      <div class="admin-page-stack">
-        <div v-if="pageError" class="alert alert-danger">{{ pageError }}</div>
-
-        <section class="admin-list-panel">
-          <div class="admin-panel-header">
-            <div>
-              <h2 class="h5 mb-1">回收站</h2>
-              <div class="small text-body-secondary">{{ trashResultText }}</div>
-            </div>
-            <form class="admin-search input-group input-group-sm" @submit.prevent="applyTrashSearch">
-              <span class="input-group-text"><i class="bi bi-search"></i></span>
-              <input v-model.trim="trashSearchDraft" class="form-control" type="search" placeholder="文件名或路径" aria-label="搜索回收站" />
-              <button class="btn btn-outline-secondary" type="button" :disabled="!trashSearchDraft && !trashSearch" @click="clearTrashSearch" title="清空搜索">
-                <i class="bi bi-x-lg"></i>
-              </button>
-              <button class="btn btn-outline-info" type="submit">搜索</button>
-            </form>
-          </div>
-
-          <div v-if="!trashLoading && trashItems.length" class="admin-bulk-bar">
-            <label class="form-check d-inline-flex align-items-center gap-2 mb-0">
-              <input class="form-check-input mt-0" type="checkbox" :checked="allTrashSelected" @change="toggleTrashPageSelection" />
-              <span class="small text-body-secondary">已选 {{ selectedTrashCount }}</span>
-            </label>
-            <div class="d-flex align-items-center gap-2">
-              <button class="btn btn-outline-info btn-sm" type="button" :disabled="!selectedTrashCount || trashActionBusy" @click="restoreSelectedTrash">
-                <i class="bi bi-arrow-counterclockwise"></i>
-                <span class="ms-1">恢复</span>
-              </button>
-              <button class="btn btn-outline-danger btn-sm" type="button" :disabled="!selectedTrashCount || trashActionBusy" @click="deleteSelectedTrash">
-                <i class="bi" :class="trashActionBusy ? 'bi-hourglass-split' : 'bi-trash-fill'"></i>
-                <span class="ms-1">永久删除</span>
-              </button>
-            </div>
-          </div>
-
-          <div v-if="trashLoading" class="p-4 text-center text-body-secondary">
-            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-            加载中
-          </div>
-          <div v-else-if="trashItems.length === 0" class="empty-panel">
-            <i class="bi bi-trash3"></i>
-            <span>回收站为空</span>
-          </div>
-          <div v-else class="table-responsive admin-table-wrap">
-            <table class="table table-hover align-middle admin-video-table mb-0">
-              <thead>
-                <tr>
-                  <th class="admin-select-col">
-                    <input class="form-check-input" type="checkbox" :checked="allTrashSelected" @change="toggleTrashPageSelection" aria-label="选择本页回收站项目" />
-                  </th>
-                  <th>文件</th>
-                  <th class="d-none d-lg-table-cell">大小</th>
-                  <th class="d-none d-xl-table-cell">删除时间</th>
-                  <th class="text-end">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in trashItems" :key="item.id">
-                  <td class="admin-select-col">
-                    <input class="form-check-input" type="checkbox" :checked="isTrashSelected(item)" @change="toggleTrashSelection(item)" aria-label="选择回收站项目" />
-                  </td>
-                  <td class="admin-file-cell">
-                    <div class="admin-file-copy" :title="item.relativePath">
-                      <span class="fw-semibold">{{ item.name }}</span>
-                      <span class="small text-body-secondary">{{ item.relativePath }}</span>
-                    </div>
-                  </td>
-                  <td class="d-none d-lg-table-cell">{{ formatSize(item.size) }}</td>
-                  <td class="d-none d-xl-table-cell">{{ item.deletedAt }}</td>
-                  <td>
-                    <div class="d-flex justify-content-end gap-2">
-                      <button class="btn btn-outline-info btn-sm icon-btn" type="button" :disabled="trashActionBusy" @click="restoreTrashItem(item)" title="恢复">
-                        <i class="bi bi-arrow-counterclockwise"></i>
-                      </button>
-                      <button class="btn btn-outline-danger btn-sm icon-btn" type="button" :disabled="trashActionBusy" @click="deleteTrashItem(item)" title="永久删除">
-                        <i class="bi bi-trash-fill"></i>
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="admin-pagination">
-            <button class="btn btn-outline-secondary btn-sm icon-btn" type="button" :disabled="trashPagination.page <= 1 || trashLoading" @click="loadTrash(trashPagination.page - 1)" title="上一页">
-              <i class="bi bi-chevron-left"></i>
-            </button>
-            <span class="small text-body-secondary text-nowrap">{{ trashPagination.page }} / {{ trashPagination.totalPages || 1 }}</span>
-            <button class="btn btn-outline-secondary btn-sm icon-btn" type="button" :disabled="trashPagination.page >= trashPagination.totalPages || trashLoading" @click="loadTrash(trashPagination.page + 1)" title="下一页">
-              <i class="bi bi-chevron-right"></i>
-            </button>
-          </div>
-        </section>
-      </div>
-    `
+    template: ""
   };
+
+  const _promise = fetch("/admin/pages/trash.html")
+    .then(function (r) { if (!r.ok) { throw new Error("trash template load failed"); } return r.text(); })
+    .then(function (html) { AdminTrashPage.template = html; });
 
   window.AdminPages = {
     ...(window.AdminPages || {}),
-    AdminTrashPage
+    AdminTrashPage: AdminTrashPage,
+    _promises: [...(window.AdminPages && window.AdminPages._promises || []), _promise]
   };
 })();

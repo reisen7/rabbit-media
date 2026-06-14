@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sqlite3
 import shutil
 from pathlib import Path
@@ -9,16 +10,17 @@ from httpx import ASGITransport, AsyncClient
 
 from app.container import ApplicationContainer
 from app.server import create_app
-from app.contexts.subtitles.infrastructure.subtitle_service import (
+from app.infrastructure.subtitle_service import (
     SubtitleService,
     parse_srt_cues,
 )
-from app.contexts.admin.infrastructure import video_import_service
-from app.contexts.transcoding.infrastructure.ffmpeg_transcode_service import (
+from app.infrastructure import video_import_service
+from app.services.playback_service import request_base_url_for_lan
+from app.infrastructure.ffmpeg_transcode_service import (
     build_h264_hls_args,
     build_h264_pipe_args,
 )
-from app.contexts.video_catalog.application.tagging import build_video_tags
+from app.services.tagging import build_video_tags
 from app.config import load_app_config
 from tools.migrate_cache_paths import migrate_legacy_cache_paths
 
@@ -173,6 +175,65 @@ async def test_range_stream_and_path_traversal(sample_root: Path) -> None:
         )
         assert unsatisfiable.status_code == 416
         assert unsatisfiable.headers["accept-ranges"] == "bytes"
+
+
+def test_cast_lan_base_url_replaces_localhost(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.services.playback_service.local_lan_ip",
+        lambda: "192.168.1.20",
+    )
+
+    assert request_base_url_for_lan("localhost:3000") == "http://192.168.1.20:3000"
+    assert request_base_url_for_lan("127.0.0.1:8080") == "http://192.168.1.20:8080"
+    assert request_base_url_for_lan("192.168.1.9:3000") == "http://192.168.1.9:3000"
+
+
+@pytest.mark.asyncio
+async def test_cast_play_uses_indexed_video_and_lan_url(
+    sample_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "app.services.playback_service.local_lan_ip",
+        lambda: "192.168.1.20",
+    )
+
+    class FakeCastGateway:
+        def __init__(self) -> None:
+            self.calls = []
+
+        def discover(self, timeout: float = 2.0):
+            return [{"id": "tv", "name": "Living Room", "location": "http://tv/desc.xml"}]
+
+        def play(self, device_id: str, media_url: str, title: str, mime_type: str):
+            self.calls.append((device_id, media_url, title, mime_type))
+            return {
+                "status": "playing",
+                "device": {"id": device_id, "name": "Living Room", "location": "http://tv/desc.xml"},
+                "url": media_url,
+            }
+
+    async for client in make_client(sample_root):
+        service = client._transport.app.state.media_service
+        fake_gateway = FakeCastGateway()
+        service.playback.cast_gateway = fake_gateway
+
+        devices = await client.get("/api/cast/devices?timeout=0.5")
+        assert devices.status_code == 200
+        assert devices.json()["devices"][0]["name"] == "Living Room"
+
+        played = await client.post(
+            "/api/cast/play",
+            headers={"Host": "localhost:3000"},
+            json={"file": "assets/sample.mp4", "deviceId": "tv"},
+        )
+
+        assert played.status_code == 200
+        assert played.json()["status"] == "playing"
+        assert fake_gateway.calls[0][0] == "tv"
+        assert fake_gateway.calls[0][1].startswith("http://192.168.1.20:3000/")
+        assert "localhost" not in fake_gateway.calls[0][1]
+        assert "assets%2Fsample.mp4" in fake_gateway.calls[0][1]
+        assert str(sample_root) not in played.text
 
 
 @pytest.mark.asyncio
@@ -350,6 +411,26 @@ async def test_admin_video_import_upload_and_page_parse(
         url = url_request.full_url if hasattr(url_request, "full_url") else str(url_request)
         if url.endswith("/media/remote.mp4"):
             return FakeUrlResponse(b"remote-video")
+        if url.endswith("/player-page"):
+            return FakeUrlResponse(
+                b"<html><body>"
+                b'<iframe src="/player/?url=https%3A%2F%2Fcdn.example.test%2Fhls%2Fmovie.m3u8"></iframe>'
+                b"<script>var player_data={\"url\":\"https:\\/\\/cdn.example.test\\/hls\\/movie.m3u8\"};</script>"
+                b"</body></html>"
+            )
+        if url.endswith("/encoded-player-page"):
+            return FakeUrlResponse(
+                (
+                    "<html><body><script>"
+                    "function play(url) { $.ajax({url: '/source/', data: {'id': url}, type: 'POST'}); }"
+                    "function decryptDict(e){return e;}"
+                    "var urlList = decryptDict({'tpvsdf':['#]v:2dg]v6c61)3*#'],"
+                    "'vsm`mjtu':[[{'tje':'23456','obnf':'#]v:2dg]v6c61]v9e55]v7f:1#','ujumf':'#]v8c3d12]v:7d7#'}]]});"
+                    "</script></body></html>"
+                ).encode("utf-8")
+            )
+        if url.endswith("/source/"):
+            return FakeUrlResponse(b"https://cdn.example.test/hls/from-source.m3u8")
         return FakeUrlResponse(
             b'<html><body>'
             b'<a href="/media/remote.mp4">video</a>'
@@ -357,7 +438,16 @@ async def test_admin_video_import_upload_and_page_parse(
             b"</body></html>"
         )
 
+    class FakeOpener:
+        def open(self, url_request: Any, timeout: int = 0) -> FakeUrlResponse:
+            return fake_urlopen(url_request, timeout)
+
     monkeypatch.setattr(video_import_service.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        video_import_service.request,
+        "build_opener",
+        lambda *_args, **_kwargs: FakeOpener(),
+    )
 
     async for client in make_client(sample_root):
         login = await client.post(
@@ -401,6 +491,58 @@ async def test_admin_video_import_upload_and_page_parse(
         assert any(item["type"] == "url" and item["url"].endswith("/media/remote.mp4") for item in candidates)
         assert any(item["type"] == "magnet" for item in candidates)
 
+        player_page = await client.post(
+            "/api/admin/import/page/parse",
+            headers=headers,
+            json={"url": "https://example.test/player-page"},
+        )
+        assert player_page.status_code == 200
+        player_candidates = player_page.json()["candidates"]
+        assert any(
+            item["type"] == "url"
+            and item["url"] == "https://cdn.example.test/hls/movie.m3u8"
+            for item in player_candidates
+        )
+
+        encoded_player_page = await client.post(
+            "/api/admin/import/page/parse",
+            headers=headers,
+            json={"url": "https://example.test/encoded-player-page"},
+        )
+        assert encoded_player_page.status_code == 200
+        encoded_candidates = encoded_player_page.json()["candidates"]
+        assert any(
+            item["type"] == "url"
+            and item["url"] == "https://cdn.example.test/hls/from-source.m3u8"
+            and "量子" in item["name"]
+            for item in encoded_candidates
+        )
+
+        class FakeCompletedProcess:
+            returncode = 0
+            stdout = json.dumps(
+                {
+                    "title": "B站测试视频",
+                    "ext": "mp4",
+                    "webpage_url": "https://www.bilibili.com/video/BV1test",
+                }
+            )
+            stderr = ""
+
+        def fake_run(*_args: Any, **_kwargs: Any) -> FakeCompletedProcess:
+            return FakeCompletedProcess()
+
+        monkeypatch.setattr(video_import_service.subprocess, "run", fake_run)
+        bilibili_page = await client.post(
+            "/api/admin/import/page/parse",
+            headers=headers,
+            json={"url": "https://www.bilibili.com/video/BV1test"},
+        )
+        assert bilibili_page.status_code == 200
+        bilibili_candidates = bilibili_page.json()["candidates"]
+        assert bilibili_candidates[0]["downloader"] == "yt-dlp"
+        assert bilibili_candidates[0]["name"] == "B站测试视频.mp4"
+
         direct = await client.post(
             "/api/admin/import/url",
             headers=headers,
@@ -424,6 +566,149 @@ async def test_admin_video_import_upload_and_page_parse(
             json={"magnet": "not-a-magnet", "targetDir": "imports"},
         )
         assert bad_magnet.status_code == 400
+
+        incomplete_magnet = await client.post(
+            "/api/admin/import/magnet",
+            headers=headers,
+            json={"magnet": "magnet:?dn=sample", "targetDir": "imports"},
+        )
+        assert incomplete_magnet.status_code == 400
+
+
+def test_magnet_import_records_downloaded_files_before_removing_handle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeAddTorrentParams:
+        def __init__(self) -> None:
+            self.trackers = []
+            self.save_path = ""
+
+    class FakeStatus:
+        has_metadata = True
+        is_finished = True
+        progress = 1.0
+        download_rate = 0
+        total_done = 32_400_000
+        total_wanted = 32_400_000
+        num_peers = 1
+
+    class FakeFiles:
+        paths = [
+            "cover.gif",
+            "skipped.mp4",
+            "selected.mp4",
+            "poster.png",
+        ]
+        sizes = [1017900, 26700000, 32400000, 593000]
+
+        def file_path(self, index: int) -> str:
+            return self.paths[index]
+
+        def file_size(self, index: int) -> int:
+            return self.sizes[index]
+
+    class FakeTorrentInfo:
+        def __init__(self) -> None:
+            self._files = FakeFiles()
+
+        def num_files(self) -> int:
+            return len(self._files.paths)
+
+        def files(self) -> FakeFiles:
+            return self._files
+
+        def total_size(self) -> int:
+            return sum(self._files.sizes)
+
+    class FakeHandle:
+        def __init__(self) -> None:
+            self.invalid = False
+            self.priorities = [1, 1, 1, 1]
+
+        def resume(self) -> None:
+            pass
+
+        def status(self) -> FakeStatus:
+            if self.invalid:
+                raise RuntimeError("invalid torrent handle used [libtorrent:20]")
+            return FakeStatus()
+
+        def torrent_file(self) -> FakeTorrentInfo:
+            if self.invalid:
+                raise RuntimeError("invalid torrent handle used [libtorrent:20]")
+            return FakeTorrentInfo()
+
+        def file_priority(self, index: int, value=None) -> int:
+            if self.invalid:
+                raise RuntimeError("invalid torrent handle used [libtorrent:20]")
+            if value is not None:
+                self.priorities[index] = value
+            return self.priorities[index]
+
+    class FakeSession:
+        def __init__(self, handle: FakeHandle) -> None:
+            self.handle = handle
+            self.removed = False
+            self.last_params = None
+
+        def add_torrent(self, _params: FakeAddTorrentParams) -> FakeHandle:
+            self.last_params = _params
+            return self.handle
+
+        def remove_torrent(self, handle: FakeHandle) -> None:
+            self.removed = True
+            handle.invalid = True
+
+    fake_handle = FakeHandle()
+    fake_session = FakeSession(fake_handle)
+    monkeypatch.setattr(
+        video_import_service.lt,
+        "parse_magnet_uri",
+        lambda _value: FakeAddTorrentParams(),
+    )
+
+    assets_root = tmp_path / "assets"
+    cache_root = tmp_path / ".cache"
+    assets_root.mkdir()
+    cache_root.mkdir()
+    (cache_root / "tracker_sources.json").write_text(
+        json.dumps(
+            {
+                "sources": [
+                    {
+                        "id": "global",
+                        "url": "https://example.test/trackers.txt",
+                        "trackers": [
+                            "udp://tracker.example.test:1337/announce",
+                            "https://tracker.example.test/announce",
+                        ],
+                        "error": None,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    service = video_import_service.AdminVideoImportService(assets_root, cache_root)
+    service._lt_session = fake_session
+
+    created = service.create_magnet_job(
+        "magnet:?xt=urn:btih:21A36BBE4CD615A740C71BA3DA5A7C40A0BD1606",
+        "imports",
+        [2],
+    )
+    completed = service.run_magnet_job(created["id"])
+
+    assert completed["status"] == "completed"
+    assert completed["error"] is None
+    assert completed["trackerCount"] == 2
+    assert fake_session.last_params.trackers == [
+        "udp://tracker.example.test:1337/announce",
+        "https://tracker.example.test/announce",
+    ]
+    assert completed["downloadedFiles"] == ["selected.mp4"]
+    assert fake_session.removed is True
+    assert created["id"] not in service.active_handles
 
 
 @pytest.mark.asyncio
@@ -481,7 +766,7 @@ async def test_embedded_subtitle_generator_contract(
         kwargs["progress"]("success")
 
     monkeypatch.setattr(
-        "app.contexts.subtitles.infrastructure.subtitle_service.run_auto_ai_subtitle_job",
+        "app.infrastructure.subtitle_service.run_auto_ai_subtitle_job",
         fake_generator,
     )
 
@@ -552,7 +837,7 @@ async def test_subtitle_cache_endpoints_support_prefix_status_and_exact_file(
         kwargs["progress"]("success")
 
     monkeypatch.setattr(
-        "app.contexts.subtitles.infrastructure.subtitle_service.run_auto_ai_subtitle_job",
+        "app.infrastructure.subtitle_service.run_auto_ai_subtitle_job",
         fake_generator,
     )
 

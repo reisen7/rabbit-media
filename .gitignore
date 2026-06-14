@@ -40,7 +40,6 @@ server.err.log
 assets/
 
 # Local model files
-models/
 *.pt
 *.pth
 *.ckpt
